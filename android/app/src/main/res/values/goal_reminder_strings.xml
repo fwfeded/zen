@@ -1,0 +1,8 @@
+<resources>
+    <string name="goal_notification_settings">Open notification settings</string>
+    <string name="goal_app_notifications_blocked">App notifications are off. Turn them on to resume monitoring. Your goals and recorded usage are saved.</string>
+    <string name="goal_notifications_blocked">Goal reminders are off. Turn them on to receive one reminder for each active goal that has reached its threshold.</string>
+    <string name="goal_vibration_migration">You previously chose vibration. Enable it under Goal reminders in system settings.</string>
+    <string name="goal_vibration_on">Vibration is on in system settings</string>
+    <string name="goal_vibration_off">Vibration is off in system settings</string>
+</resources>

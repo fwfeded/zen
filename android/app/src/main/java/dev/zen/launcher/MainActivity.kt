@@ -60,15 +60,25 @@ class MainActivity:ComponentActivity() {
         else message=tr(R.string.ui_79a0539d480d,"未允许定位。可稍后开启，其他功能仍可使用。")
     }
     private val roleRequest=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { permissionsVersion++ }
-    val gateway by lazy { LauncherGateway(this) }
+    val gateway get()=zen().gateway
     val appUpdates by lazy { AppUpdates(this) }
     val weather by lazy { WeatherClient(this) }
     val weatherLocation by lazy { AutomaticWeatherLocation(this,weather) }
     val homeRecovery by lazy { HomeRecovery(this) }
     var homes by mutableStateOf(emptyList<HomeChoice>())
     private var catalogJob:Job?=null
+    private val catalogGate=CatalogRefreshGate()
+    var catalogError by mutableStateOf(false);private set
     private var restoredComponent:String?=null
     fun perform(work:()->Unit,after:()->Unit={})=zen().perform(work,after)
+    internal fun restoreBackup(){
+        weatherLocation.pause();weather.pause()
+        zen().backups.restore{
+            if(!isDestroyed&&lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
+                weather.resume();weatherLocation.refresh()
+            }
+        }
+    }
     fun editState(change:(AppState)->AppState)=perform({zen().store.update(change)})
     fun setTodoOverlay(enabled:Boolean){
         if(!enabled){pendingTodoOverlay=false;editState{it.copy(settings=it.settings.copy(todoOverlay=false))};stopService(Intent(this,TodoOverlayService::class.java));return}
@@ -89,24 +99,31 @@ class MainActivity:ComponentActivity() {
             .onFailure{message=tr(R.string.overlay_start_failed,"悬浮提醒未能启动，请重新开启。")}
     }
     private fun refreshApps(force:Boolean=false){
-        if(catalogJob?.isActive==true||(!force&&apps.isNotEmpty()))return
+        if(!catalogGate.request(force))return
         catalogJob=lifecycleScope.launch{
-            apps=withContext(Dispatchers.IO){runCatching{gateway.apps()}.getOrDefault(emptyList())}
-            restoredComponent?.let{component->selected=apps.find{it.component==component};restoredComponent=null}
+            do {
+                val result=withContext(Dispatchers.IO){runCatching{gateway.apps()}}
+                result.onSuccess{entries->
+                    apps=entries
+                    restoredComponent?.let{component->selected=apps.find{it.component==component};restoredComponent=null}
+                }
+                catalogError=result.isFailure
+            }while(catalogGate.finished(result.isSuccess))
         }
     }
+    fun retryApps()=refreshApps(true)
     fun showHomeRecovery(){
         panel="home"
         lifecycleScope.launch{homes=withContext(Dispatchers.IO){homeRecovery.choices()}}
     }
     fun exitHome(choice:HomeChoice){runCatching{homeRecovery.exit(choice)}.onFailure{message=it.message?:tr(R.string.ui_985998595bee, "原桌面未能打开，禅仍可继续使用。")}}
     private val appChanges=object:android.content.pm.LauncherApps.Callback(){
-        private fun refresh(){refreshApps(true)}
-        override fun onPackageAdded(packageName:String,user:android.os.UserHandle){refresh()}
-        override fun onPackageRemoved(packageName:String,user:android.os.UserHandle){refresh()}
-        override fun onPackageChanged(packageName:String,user:android.os.UserHandle){refresh()}
-        override fun onPackagesAvailable(packageNames:Array<out String>,user:android.os.UserHandle,replacing:Boolean){refresh()}
-        override fun onPackagesUnavailable(packageNames:Array<out String>,user:android.os.UserHandle,replacing:Boolean){refresh()}
+        private fun refresh(packages:Set<String>){gateway.invalidate(packages);refreshApps(true)}
+        override fun onPackageAdded(packageName:String,user:android.os.UserHandle){refresh(setOf(packageName))}
+        override fun onPackageRemoved(packageName:String,user:android.os.UserHandle){refresh(setOf(packageName))}
+        override fun onPackageChanged(packageName:String,user:android.os.UserHandle){refresh(setOf(packageName))}
+        override fun onPackagesAvailable(packageNames:Array<out String>,user:android.os.UserHandle,replacing:Boolean){refresh(packageNames.toSet())}
+        override fun onPackagesUnavailable(packageNames:Array<out String>,user:android.os.UserHandle,replacing:Boolean){refresh(packageNames.toSet())}
     }
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,6 +156,7 @@ class MainActivity:ComponentActivity() {
         panelNavigation=panelNavigation.back()
         if(panel.isEmpty())selected=null
     }
+    var planningTarget by mutableStateOf<String?>(null)
     fun openTodoFocus(id:String,action:TodoFocusAction){
         if(action==TodoFocusAction.VIEW)panel="timer"
         else focusTodo(id)
@@ -192,7 +210,7 @@ class MainActivity:ComponentActivity() {
         if(pendingTodoOverlay&&TodoOverlayService.allowed(this)&&zen().platform.hasNotifications())setTodoOverlay(true)
         else if(zen().store.state.value.settings.todoOverlay&&TodoOverlayService.allowed(this))TodoOverlayService.start(this)
         perform({
-        zen().platform.settleTimer()
+        zen().platform.settleTimer("activity-resume")
         zen().platform.scheduleTimer()
         if(zen().store.state.value.goals.any { it.active } && !zen().platform.hasUsage()) zen().platform.stopMonitoring(tr(R.string.ui_7835310f8ea8, "使用情况授权已撤销，监测已暂停。"))
         else if(zen().store.state.value.goals.any { it.active }) {
@@ -265,19 +283,28 @@ class MainActivity:ComponentActivity() {
         }.onFailure { external(Intent(AndroidSettings.ACTION_HOME_SETTINGS)) }
     }
     fun showTimerDiagnostics(){
-        lifecycleScope.launch {
-            val report=withContext(Dispatchers.IO){TimerDiagnostics.report(this@MainActivity)}
-            if(isFinishing||isDestroyed)return@launch
-            android.app.AlertDialog.Builder(this@MainActivity)
-                .setTitle(tr(R.string.timer_diagnostics,"提醒诊断"))
-                .setMessage(report)
-                .setPositiveButton(tr(R.string.timer_copy_diagnostics,"复制诊断信息")){_,_->
-                    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Zen timer diagnostics",report))
-                }.setNegativeButton(tr(R.string.timer_prepare_cancel,"取消"),null).show()
-        }
+        panel="timer-diagnostics"
     }
-    fun timerNotificationSettings() = external(Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-        .putExtra(AndroidSettings.EXTRA_APP_PACKAGE,packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID,zen().platform.timerChannelId()))
+    // ColorOS also has app-level sound/vibration switches which the channel page does not expose.
+    fun timerNotificationSettings() = openNotificationSettings()
+    internal fun needsGoalVibrationSetup(legacyOptIn: Boolean) = legacyOptIn &&
+        !zen().platform.goalChannelVibrates() &&
+        !getSharedPreferences("migrations",MODE_PRIVATE).getBoolean("goal-vibration-settings-seen",false)
+
+    fun goalNotificationSettings() {
+        val access=zen().platform.goalNotificationAccess()
+        if (access==GoalNotificationAccess.APP_BLOCKED || access==GoalNotificationAccess.GROUP_BLOCKED) {
+            openNotificationSettings()
+            return
+        }
+        runCatching {
+            startActivity(Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(AndroidSettings.EXTRA_APP_PACKAGE,packageName)
+                .putExtra(AndroidSettings.EXTRA_CHANNEL_ID,Platform.GOAL_CHANNEL))
+            if (access==GoalNotificationAccess.ENABLED && needsGoalVibrationSetup(zen().store.state.value.settings.vibration))
+                getSharedPreferences("migrations",MODE_PRIVATE).edit().putBoolean("goal-vibration-settings-seen",true).apply()
+        }.onFailure { openNotificationSettings() }
+    }
     fun external(intent:Intent) { runCatching { startActivity(intent) }.onFailure { message=tr(R.string.ui_1abef80c3874, "系统暂不支持此入口，请从系统设置中打开。") } }
     fun openApp(entry:AppEntry) {
         val s=zen().store.state.value
@@ -288,9 +315,8 @@ class MainActivity:ComponentActivity() {
         if(!zen().platform.hasUsage() || !zen().platform.hasNotifications()) { panel="goal-permissions"; return }
         var ready=false
         perform({
-            if(!goal.active)zen().store.update { it.copy(goals=it.goals.map { g->if(g.id==goal.id) g.copy(active=true) else g },usage=UsageCursor(),monitorMessage="") }
-            ready=zen().platform.startMonitoring()
-        },{if(ready)launch(entry) else {message=tr(R.string.ui_ba3c58b82ede, "请先开启通知和使用情况访问。");panel="goal-permissions"}})
+            ready=zen().platform.resumeGoal(goal.id)
+        },{if(ready)launch(entry) else {message=tr(R.string.ui_efa38c6c9a72, "监测未能启动或记录未保存，请重试。");panel="goal-permissions"}})
     }
     fun createGoal(text:String,minutes:Int) {
         val entry=selected ?: return
@@ -300,10 +326,7 @@ class MainActivity:ComponentActivity() {
         val goal=Goal(pkg=entry.pkg,component=entry.component,label=entry.name,text=trimmed,thresholdMs=minutes*60_000L)
         var ready=false
         perform({
-            if(zen().store.update { it.copy(goals=it.goals.filterNot { g->g.pkg==entry.pkg }+goal,monitorMessage="") }){
-                ready=zen().platform.startMonitoring()
-                if(!ready)zen().platform.endGoal(goal.id)
-            }
+            ready=zen().platform.startGoal(goal)
         },{if(ready){if(!launch(entry))perform({zen().platform.endGoal(goal.id)})}else message=tr(R.string.ui_efa38c6c9a72, "监测未能启动或记录未保存，请重试。")})
     }
     fun launch(entry:AppEntry):Boolean {

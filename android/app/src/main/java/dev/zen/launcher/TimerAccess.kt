@@ -11,9 +11,7 @@ data class TimerAlertStatus(val enabled:Boolean=false,val sound:Boolean=false,va
         !enabled->tr(R.string.timer_alert_blocked,"通知未开启")
         dnd->tr(R.string.timer_alert_dnd,"勿扰模式可能抑制提醒")
         sound&&muted->tr(R.string.timer_alert_muted,"静音或通知音量为零")
-        sound&&vibration->tr(R.string.timer_alert_both,"声音与振动")
-        sound->tr(R.string.timer_alert_sound,"仅声音")
-        vibration->tr(R.string.timer_alert_vibrate,"仅振动")
+        sound||vibration->tr(R.string.timer_alert_system,"跟随系统")
         else->tr(R.string.timer_alert_silent,"无声音和振动")
     }
 }
@@ -21,12 +19,9 @@ data class TimerAccess(val notifications:Boolean=false,val timerNotifications:Bo
     val alerts:TimerAlertStatus=TimerAlertStatus())
 
 /** Read binder-backed permissions off the UI thread; refresh after returning from system settings. */
-@Composable fun rememberTimerAccess(a:MainActivity):TimerAccess {
-    val access by produceState(TimerAccess(),a,a.permissionsVersion) {
-        value=withContext(Dispatchers.IO) {
-            val p=a.zen().platform
-            TimerAccess(p.hasNotifications(),p.hasTimerNotifications(),p.hasExact(),p.timerAlertStatus())
-        }
+@Composable fun rememberTimerAccess(a:MainActivity):TimerAccess? {
+    val access by produceState<TimerAccess?>(null,a,a.permissionsVersion) {
+        value=withContext(Dispatchers.IO){a.zen().platform.timerAccessSnapshot()}
     }
     return access
 }

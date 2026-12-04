@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.*
                 Column(Modifier.fillMaxWidth().padding(vertical=32.dp),horizontalAlignment=Alignment.CenterHorizontally){
                     if(s.timer.taskTitle.isNotBlank())Text(s.timer.taskTitle,fontFamily=ZenSerif,fontSize=20.sp,lineHeight=30.sp,
                         textAlign=TextAlign.Center,color=p.ink,modifier=Modifier.testTag("focus-task"))
-                    val note=s.focusBookmark?.takeIf{it.todoId==s.timer.todoId}?.nextStep.orEmpty()
+                    val note=PlanningTools.nextStep(s,s.timer.todoId)
                     if(note.isNotBlank())Text(tr(R.string.ui_fbf16f9a7efc, "下一步：%1\$s", note),fontSize=13.sp,lineHeight=22.sp,textAlign=TextAlign.Center,color=p.muted,modifier=Modifier.padding(top=12.dp))
                     Spacer(Modifier.height(24.dp))
                     TimerGlyph(s.settings.theme,dark,1f-s.timer.remainingMs.toFloat()/s.timer.durationMs,Modifier.fillMaxWidth().height(64.dp))
@@ -70,5 +70,6 @@ import androidx.compose.ui.unit.*
             Button(onClick={busy=true;a.saveTools({FocusFlow.saveNote(it,task.id,text)}){ok->busy=false;if(ok)a.backFromPanel()}},
                 enabled=!busy,modifier=Modifier.fillMaxWidth().testTag("save-next-step")){Text(tr(R.string.ui_778c339528ef, "保存并返回"))}
         }
+        TextButton(onClick={busy=true;a.saveTools({FocusFlow.saveNote(it,task.id,text)}){ok->busy=false;if(ok){a.planningTarget=task.id;a.panel="todo"}}},enabled=!busy,modifier=Modifier.testTag("focus-return-plan")){Text(tr(R.string.plan_return,"返回计划"))}
     }
 }

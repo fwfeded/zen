@@ -47,11 +47,9 @@ private val RemovedTodoSaver=Saver<Todo?,String>(
 )
 
 @Composable fun RhythmPanel(a:MainActivity,s:AppState){
-    val access=rememberTimerAccess(a)
     val focusManager=LocalFocusManager.current
     val keyboard=LocalSoftwareKeyboardController.current
     fun finishInput(){focusManager.clearFocus();keyboard?.hide()}
-    var alertsExpanded by rememberSaveable { mutableStateOf(false) }
     val focus = rememberDurationDraft(s.settings.focusDurationSeconds)
     val rest = rememberDurationDraft(s.settings.restDurationSeconds)
     var manage by rememberSaveable{mutableStateOf(false)};var editing by rememberSaveable{mutableStateOf<String?>(null)}
@@ -122,86 +120,50 @@ private val RemovedTodoSaver=Saver<Todo?,String>(
         },enabled=!busy&&editing==null,modifier=Modifier.fillMaxWidth().testTag("timer-primary")){
             Text(when(s.timer.status){"running"->tr(R.string.ui_971f2f448772, "暂停计时");"paused"->tr(R.string.ui_c39c7232d41f, "继续计时");"complete"->if(s.timer.mode=="focus")tr(R.string.ui_7d4beb773506, "开始休息") else tr(R.string.ui_033df8fb6e36, "开始专注");else->tr(R.string.ui_033df8fb6e36, "开始专注")})
         }
-        if(!access.timerNotifications)Text(tr(R.string.ui_ef6cacc3f44d, "未开启专注计时通知，仅能在前台提示。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         val changed=f!=s.settings.focusDurationSeconds||r!=s.settings.restDurationSeconds
         if(changed&&editing==null){
             Text(if(s.timer.status in listOf("idle","complete"))tr(R.string.ui_3b3043c76443, "时长尚未保存；开始计时也会保存。")else tr(R.string.ui_da42b9bfc065, "时长尚未保存；保存后下一轮生效，当前计时不变。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
             OutlinedButton(onClick={finishInput();if(valid()){busy=true;a.saveTools({DailyTools.applyRhythmSeconds(it,f,r)}){ok->busy=false;if(ok)notice(tr(R.string.ui_e9b3d0014406, "已保存，下一轮生效。"))}}},enabled=!busy,modifier=Modifier.fillMaxWidth().testTag("save-rhythm")){Text(tr(R.string.ui_793dc584cf9d, "保存时长"))}
         }
         if(s.timer.status!="idle")TextButton(onClick={a.perform({a.zen().platform.endTimer()})}){Text(tr(R.string.ui_e597fd46fa53, "结束本轮"))}
-        TextButton(onClick={alertsExpanded=!alertsExpanded},modifier=Modifier.testTag("timer-alert-options")) {
-            Text(if(alertsExpanded)tr(R.string.ui_587904ac609d, "收起提醒设置") else tr(R.string.timer_alert_summary,"到点提醒 · %1\$s",access.alerts.label),fontSize=12.sp)
-        }
-        if(alertsExpanded) {
-            if(!access.notifications)PanelLink(tr(R.string.ui_3834f9cf9f9b, "开启通知"),tr(R.string.ui_3aab3a9ae985, "后台到点提醒需要通知权限")){a.requestNotification()}
-            else PanelLink(tr(R.string.timer_alert_settings,"声音与振动设置"),access.alerts.label){a.timerNotificationSettings()}
-            TextButton(onClick={a.perform({a.zen().platform.testTimerAlert()})},enabled=access.timerNotifications,
-                modifier=Modifier.testTag("test-timer-alert")){Text(tr(R.string.timer_test_button,"测试提醒"))}
-            TextButton(onClick={a.showTimerDiagnostics()},modifier=Modifier.testTag("timer-diagnostics")){Text(tr(R.string.timer_diagnostics,"提醒诊断"))}
-            if(!access.exact)PanelLink(tr(R.string.ui_9727ec6c6503, "准点提醒"),tr(R.string.ui_da5edc06aafe, "未允许时后台提醒可能延迟")){a.exactPermission()}
-        }
+        TimerAlertOptions(a,s.settings.timerRepeatSeconds)
         ToggleRow(tr(R.string.ui_2db094c1df82, "专注时简化桌面"),s.settings.quietFocus){v->a.editState{it.copy(settings=it.settings.copy(quietFocus=v))}}
 
     }
 }
 
-@Composable fun TodoPanel(a:MainActivity,s:AppState,now:Long){
-    val today=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
-    var selected by rememberSaveable(stateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})){mutableStateOf(today)}
-    var text by rememberSaveable{mutableStateOf("")}
-    var pending by remember{mutableStateOf(false)};var busy by remember{mutableStateOf(false)}
-    var removed by rememberSaveable(stateSaver=RemovedTodoSaver){mutableStateOf<Todo?>(null)}
-    val tasks=s.todos.filter{it.date==selected.toString()}
-    val older=s.todos.filter{!it.done&&it.date<today.toString()}.sortedBy{it.date}
-    fun addTodo(){
-        if(text.trim().isEmpty()||busy)return
-        busy=true;val value=text;val day=selected.toString()
-        a.saveTools({DailyTools.addTodo(it,day,value)}){ok->
-            busy=false
-            // The user can already be drafting the next task while this write finishes.
-            if(ok&&text==value&&selected.toString()==day)text=""
-        }
+@Composable private fun TimerAlertOptions(a:MainActivity,repeatSeconds:Int){
+    val access=rememberTimerAccess(a)
+    var alertsExpanded by rememberSaveable { mutableStateOf(false) }
+    if(access?.timerNotifications==false)Text(tr(R.string.ui_ef6cacc3f44d, "未开启专注计时通知，仅能在前台提示。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
+    TextButton(onClick={alertsExpanded=!alertsExpanded},modifier=Modifier.testTag("timer-alert-options")) {
+        Text(if(alertsExpanded)tr(R.string.ui_587904ac609d, "收起提醒设置") else if(access==null)tr(R.string.timer_prepare_title,"设置到点提醒") else tr(R.string.timer_alert_summary,"到点提醒 · %1\$s",access.alerts.label),fontSize=12.sp)
     }
-    LazyPanel(tr(R.string.ui_eab60d7fb33d, "每日待办"),a,pinned={
-            a.permissionsVersion
-            ToggleRow(tr(R.string.overlay_title,"跨应用待办"),s.settings.todoOverlay&&TodoOverlayService.allowed(a),help=tr(R.string.overlay_help,"在其他应用上方显示今天的一项未完成待办。点击展开、拖动调整位置；锁屏隐藏，全部完成后自动隐藏。需要悬浮与通知权限，部分安全页面不允许显示。")){a.setTodoOverlay(it)}
-            val overlayHidden by TodoOverlayService.hidden.collectAsState()
-            if(s.settings.todoOverlay&&overlayHidden)TextButton(onClick={a.resumeTodoOverlay()}){Text(tr(R.string.overlay_restore,"恢复显示"))}
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
-                TextButton(onClick={selected=selected.minusDays(1)}){Text(tr(R.string.ui_8b0f9494ec48, "前一天"))}
-                Text("${selected.monthValue}.${selected.dayOfMonth}${if(selected==today)tr(R.string.ui_4234c1b91640, " · 今天") else ""}",fontSize=14.sp)
-                TextButton(onClick={selected=selected.plusDays(1)},enabled=selected<today){Text(tr(R.string.ui_af19ac0d4d33, "后一天"))}
-            }
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                OutlinedTextField(text,{if(it.length<=80)text=it},Modifier.weight(1f).testTag("todo-input"),placeholder={Text(tr(R.string.ui_1ffde44929e6, "输入待办事项"))},singleLine=true,shape=RoundedCornerShape(16.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={addTodo()}))
-                IconButton(onClick={addTodo()},enabled=text.trim().isNotEmpty()&&!busy,modifier=Modifier.testTag("todo-add").semantics{contentDescription=tr(R.string.ui_4ba5695319ee, "添加待办")}){LineIcon("plus",MaterialTheme.colorScheme.primary,s.settings.theme)}
-            }
-            Text("${tasks.count{it.done}} / ${tasks.size}",Modifier.padding(top=16.dp,bottom=8.dp),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
-        }){
-        items(tasks,key={it.id}){task->
-            Row(Modifier.fillMaxWidth().padding(vertical=3.dp),verticalAlignment=Alignment.CenterVertically){
-                TaskCheck(task.done,s.settings.theme,onChange={done->a.editState{DailyTools.completeTodo(it,task.id,done)}},modifier=Modifier.testTag("todo-check-${task.id}").semantics{contentDescription="${if(task.done)tr(R.string.ui_e0534b8a4e46, "恢复")else tr(R.string.ui_c0b3fbff51cc, "完成")}：${task.text}"})
-                Text(task.text,Modifier.weight(1f),fontSize=15.sp,lineHeight=24.sp,textDecoration=if(task.done)TextDecoration.LineThrough else TextDecoration.None,color=if(task.done)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
-                if(!task.done)TextButton(onClick={a.openTodoFocus(task.id,FocusFlow.taskAction(s,task.id))},modifier=Modifier.testTag("todo-focus-${task.id}")){
-                    Text(FocusFlow.taskAction(s,task.id).label,fontSize=12.sp)
-                }
-                IconButton(onClick={a.saveTools({it.copy(todos=it.todos.filterNot{t->t.id==task.id})}){ok->if(ok)removed=task}},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_029659ac1dc2, "删除：%1\$s", task.text)}){LineIcon("close",MaterialTheme.colorScheme.secondary,s.settings.theme)}
-            }
-            HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
-        }
-        if(tasks.isEmpty())item{Text(tr(R.string.ui_16a0c084de30, "当天暂无待办"),fontFamily=ZenSerif,fontSize=15.sp,modifier=Modifier.padding(vertical=24.dp),color=MaterialTheme.colorScheme.secondary)}
-        if(removed!=null)item{TextButton(onClick={val t=removed;if(t!=null)a.saveTools({if(it.todos.any{v->v.id==t.id})it else it.copy(todos=it.todos+t)}){ok->if(ok&&removed?.id==t.id)removed=null}}){Text(tr(R.string.ui_48862baead8d, "已移除 · 撤销"))}}
-        if(older.isNotEmpty()&&selected==today)item{TextButton(onClick={pending=!pending}){Text(tr(R.string.ui_de1c767e372a, "%1\$s 之前未完成 · %2\$s", if(pending)"−" else "＋", older.size))}}
-        if(pending&&selected==today)items(older,key={"pending-${it.id}"}){task->
-            Row(Modifier.fillMaxWidth().padding(vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
-                Column(Modifier.weight(1f)){Text(task.text,fontSize=14.sp);Text(task.date,fontSize=11.sp,color=MaterialTheme.colorScheme.secondary)}
-                TextButton(onClick={a.saveTools({DailyTools.moveTodo(it,task.id,today.toString())}){ok->if(ok)selected=today}}){Text(tr(R.string.ui_246d6e031bff, "移到今天"))}
+    if(alertsExpanded) {
+        Text(tr(R.string.timer_repeat_title,"提醒时长"),fontSize=14.sp)
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            listOf(0,3,5,10).forEach{seconds->
+                FilterChip(selected=TimerRepeater.seconds(repeatSeconds)==seconds,
+                    onClick={a.editState{it.copy(settings=it.settings.copy(timerRepeatSeconds=seconds))}},
+                    label={Text(if(seconds==0)tr(R.string.timer_repeat_once,"一次")else tr(R.string.timer_repeat_seconds,"%1\$d 秒",seconds))},
+                    modifier=Modifier.testTag("timer-repeat-$seconds"))
             }
         }
+        Text(tr(R.string.timer_repeat_help,"重复声音与振动，遵循系统设置；静音或振动模式不响铃。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
+
+        if(access?.notifications==false)PanelLink(tr(R.string.ui_3834f9cf9f9b, "开启通知"),tr(R.string.ui_3aab3a9ae985, "后台到点提醒需要通知权限")){a.requestNotification()}
+        else if(access!=null)PanelLink(tr(R.string.timer_alert_settings,"系统通知设置"),
+            tr(R.string.timer_alert_app_help,"检查禅的铃声、振动及“专注计时到点”通知。")){a.timerNotificationSettings()}
+        TextButton(onClick={a.perform({a.zen().platform.testTimerAlert()})},enabled=access?.timerNotifications==true,
+            modifier=Modifier.testTag("test-timer-alert")){Text(tr(R.string.timer_test_button,"测试提醒"))}
+        TextButton(onClick={a.showTimerDiagnostics()},modifier=Modifier.testTag("timer-diagnostics")){Text(tr(R.string.timer_diagnostics,"提醒诊断"))}
+        if(access?.exact==false)PanelLink(tr(R.string.ui_9727ec6c6503, "准点提醒"),tr(R.string.ui_da5edc06aafe, "未允许时后台提醒可能延迟")){a.exactPermission()}
     }
 }
 
-@Composable private fun TaskCheck(done:Boolean,theme:String,onChange:(Boolean)->Unit,modifier:Modifier=Modifier){
+@Composable fun TodoPanel(a:MainActivity,s:AppState,now:Long)=PlanningPanel(a,s,now)
+
+@Composable internal fun TaskCheck(done:Boolean,theme:String,onChange:(Boolean)->Unit,modifier:Modifier=Modifier){
     val c=MaterialTheme.colorScheme
     Box(modifier.size(48.dp).clip(RoundedCornerShape(if(ThemeCards.base(theme)=="paper")8.dp else 24.dp)).toggleable(value=done,role=Role.Checkbox,onValueChange=onChange),contentAlignment=Alignment.Center){
         Canvas(Modifier.size(20.dp)){

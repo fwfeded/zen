@@ -34,11 +34,12 @@ object FocusFlow {
         val fresh=FocusLedger.end(configured,elapsed,wall,boot,zone)
         val started=FocusLedger.toggle(fresh,elapsed,wall,boot,zone)
         return started.copy(timer=started.timer.copy(todoId=task.id,taskTitle=task.text),
-            focusBookmark=if(s.focusBookmark?.todoId==id)s.focusBookmark else FocusBookmark(id))
+            focusBookmark=FocusBookmark(id,PlanningTools.nextStep(s,id)))
     }
     fun saveNote(s:AppState,id:String,text:String):AppState {
         require(text.trim().length<=120)
         if(s.focusBookmark?.todoId!=id||s.todos.none{it.id==id&&!it.done})return s
-        return s.copy(focusBookmark=FocusBookmark(id,text.trim()))
+        val base=PlanningTools.forEdit(s)
+        return base.copy(focusBookmark=FocusBookmark(id,text.trim()),todos=base.todos.map{if(it.id==id)it.copy(nextStep=text.trim())else it})
     }
 }

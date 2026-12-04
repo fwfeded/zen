@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="catalog_retry">應用程式清單未更新 · 重試</string>
+    <string name="diag_refresh">重新整理狀態</string>
+    <string name="diag_notifications">到點通知</string>
+    <string name="diag_allowed">已允許</string>
+    <string name="diag_disabled">未開啟</string>
+    <string name="diag_silent">靜音模式 · 不響鈴</string>
+    <string name="diag_vibrate_mode">震動模式 · 不響鈴</string>
+    <string name="diag_zero_volume">通知音量為零</string>
+    <string name="diag_sound_disabled">通知頻道未啟用聲音</string>
+    <string name="diag_sound_configured">頻道已設定聲音</string>
+    <string name="diag_sound">聲音</string>
+    <string name="diag_no_motor">裝置未回報震動器</string>
+    <string name="diag_vibration_disabled">通知頻道未啟用震動</string>
+    <string name="diag_vibration_configured">頻道已允許震動</string>
+    <string name="diag_vibration">震動</string>
+    <string name="diag_may_delay">可能延遲</string>
+    <string name="diag_dnd">勿擾模式</string>
+    <string name="diag_dnd_active">可能抑制聲音和震動</string>
+    <string name="diag_background">背景執行</string>
+    <string name="diag_restricted">系統限制中</string>
+    <string name="diag_test_requested">測試請求已送出，請確認實際聲音和震動。</string>
+    <string name="diag_help">這裡顯示系統可讀取的設定，不代表揚聲器或震動器已實際回應。部分手機還有獨立的應用程式鈴聲、震動開關，請在禪的系統通知設定中確認。靜音或震動模式下不會響鈴。</string>
+    <string name="diag_hide_details">收起技術詳情</string>
+    <string name="diag_details">技術詳情</string>
+    <string name="backup_title">備份與還原</string>
+    <string name="backup_export">匯出備份</string>
+    <string name="backup_import">還原備份</string>
+    <string name="backup_undo">還原上一個可用快照</string>
+    <string name="backup_busy">處理中…</string>
+    <string name="backup_saved">備份已匯出</string>
+    <string name="backup_restored">還原完成。可使用已儲存的快照回到還原前的狀態。</string>
+    <string name="backup_restored_damaged">還原完成。原資料已損毀，已保留原始檔案供修復。本次還原沒有可供復原的快照。</string>
+    <string name="backup_failed">操作未完成，目前資料未取代。請檢查儲存空間後重試。</string>
+    <string name="backup_export_failed">匯出未完成，請檢查儲存位置和可用空間後重試。</string>
+    <string name="backup_invalid">備份不完整、格式不支援或檔案已損毀，目前資料未變更。</string>
+    <string name="backup_active">請先結束目前計時，並暫停應用目標監測，再還原備份。</string>
+    <string name="backup_preview">還原預覽</string>
+    <string name="backup_date">備份時間 %1$s</string>
+    <string name="backup_counts">%1$d 項待辦 · %2$d 天專注記錄\n%3$d 條文案修改 · %4$d 張主題卡</string>
+    <string name="backup_replace">將取代本機設定和記錄，並為可讀取的原資料儲存快照。還原後，計時、應用程式監測和待辦懸浮提醒保持關閉。</string>
+    <string name="backup_confirm">確認還原</string>
+    <string name="backup_help">包含設定、待辦、專注統計、應用目標、文案修改及已匯入的主題卡，不包含系統權限、通知內容和自動定位歷史。備份含有個人文字和圖片，請妥善保存。還原會取代本機資料，不合併；僅保留一次還原前的快照供復原，清除全部本機資料時一併刪除。已匯出的檔案由你自行管理。</string>
+</resources>

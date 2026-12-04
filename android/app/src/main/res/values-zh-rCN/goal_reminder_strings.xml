@@ -1,0 +1,8 @@
+<resources>
+    <string name="goal_notification_settings">打开通知设置</string>
+    <string name="goal_app_notifications_blocked">应用通知已关闭。开启后可恢复监测，已有目标和累计用时会保留。</string>
+    <string name="goal_notifications_blocked">目标提醒已关闭。重新开启后，仍在进行且已到点的目标会提醒一次。</string>
+    <string name="goal_vibration_migration">你此前选择了振动。请在系统的“目标提醒”中开启振动。</string>
+    <string name="goal_vibration_on">系统已启用振动</string>
+    <string name="goal_vibration_off">系统已关闭振动</string>
+</resources>

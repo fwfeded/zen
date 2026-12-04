@@ -1,6 +1,8 @@
 package dev.zen.launcher
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -14,7 +16,7 @@ import java.util.UUID
     val focusSeconds:Int? = null, val restSeconds:Int? = null, val snoozeSeconds:Int? = null,
     val quietFocus:Boolean=true, val quietHintSeen:Boolean=false,
     val collapseHomeApps:Boolean=false, val energySaving:Boolean=false,
-    val homeIconDp:Int=36,
+    val homeIconDp:Int=36, val timerRepeatSeconds:Int=0,
     val todoOverlay:Boolean=false, val overlayPinnedId:String=""
 )
 @Serializable data class Goal(
@@ -32,9 +34,12 @@ import java.util.UUID
     val completionAcknowledged: Boolean = false,
     val todoId:String?=null, val taskTitle:String=""
 )
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable data class UsageCursor(
     val wallMs: Long = 0, val boot: Int = -1, val pkg: String = "", val component: String = "",
-    val unlocked: Boolean = true, val offsetMs: Long = 0, val screenOn:Boolean=true, val keyguardLocked:Boolean=false
+    val unlocked: Boolean = true, val offsetMs: Long = 0, val screenOn:Boolean=true, val keyguardLocked:Boolean=false,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val historyFromMs: Long? = null,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val recoverForegroundAtStart: Boolean = false
 )
 @Serializable data class City(val id: String, val name: String, val region: String, val lat: Double, val lon: Double, val zone: String = "auto")
 fun cityDisplayName(city:City?):String = when(city?.name){
@@ -55,7 +60,8 @@ fun cityDisplayName(city:City?):String = when(city?.name){
     val timer: Timer = Timer(), val daily: Map<String, Long> = emptyMap(), val recoveryNote: String = "",
     val weather: Weather = Weather(), val copyIndices: Map<String, Int> = emptyMap(), val todos:List<Todo> = emptyList(),
     val focusBookmark:FocusBookmark?=null, val quoteEdits:List<QuoteEdit> = emptyList(),
-    val themeCards:List<InstalledTheme> = emptyList()
+    val themeCards:List<InstalledTheme> = emptyList(),
+    val planningVersion:Int=0,val planLists:List<PlanList> = emptyList(),val notes:List<PlanNote> = emptyList()
 )
 
 /** Immutable accounting. Elapsed time determines duration; civil time only determines the day. */
@@ -130,31 +136,81 @@ data class UsageEvent(val time: Long, val kind: String, val pkg: String = "", va
 data class UsageSlice(val pkg:String,val start:Long,val end:Long)
 data class UsageResult(val cursor: UsageCursor, val totals: Map<String, Long>,val slices:List<UsageSlice> = emptyList())
 object UsageAccounting {
+    // Android converts usage-event timestamps from elapsed time with its own wall-clock offset.
+    private const val EVENT_LOOKBACK_MS = 3_000L
+    fun queryStart(cursor: UsageCursor): Long {
+        val floor = cursor.historyFromMs ?: cursor.wallMs
+        val earliest = if (cursor.recoverForegroundAtStart) floor - EVENT_LOOKBACK_MS else floor
+        return maxOf(0L, cursor.wallMs - EVENT_LOOKBACK_MS, earliest)
+    }
+    fun startGoal(state: AppState, goal: Goal, start: UsageCursor): AppState {
+        val others = state.goals.filterNot { it.pkg == goal.pkg }
+        return state.copy(goals = others + goal.copy(startedAt = start.wallMs),
+            usage = if (others.any { it.active }) state.usage else start, monitorMessage = "")
+    }
+
+    fun resumeGoal(state: AppState, id: String, start: UsageCursor): AppState {
+        if (state.goals.none { it.id == id && !it.active }) return state
+        return state.copy(goals = state.goals.map {
+            if (it.id == id) it.copy(active = true, startedAt = start.wallMs) else it
+        }, usage = if (state.goals.any { it.active }) state.usage else start, monitorMessage = "")
+    }
+
+    fun endGoal(state: AppState, id: String): AppState {
+        val remaining = state.goals.filterNot { it.id == id }
+        return state.copy(goals = remaining, usage = if (remaining.any { it.active }) state.usage else UsageCursor())
+    }
+
+    private fun transition(c: UsageCursor, e: UsageEvent): UsageCursor = when (e.kind) {
+        "resume" -> c.copy(pkg = e.pkg, component = e.component)
+        "pause" -> if (c.pkg == e.pkg && c.component == e.component) c.copy(pkg = "", component = "") else c
+        "lock" -> c.copy(unlocked = false, keyguardLocked=true, pkg = "", component = "")
+        "unlock" -> c.copy(unlocked = c.screenOn,keyguardLocked=false)
+        "screen-off" -> c.copy(unlocked=false,screenOn=false,pkg="",component="")
+        "screen-on" -> c.copy(screenOn=true,unlocked=!c.keyguardLocked)
+        else -> c
+    }
+
     fun consume(cursor: UsageCursor, events: List<UsageEvent>, until: Long): UsageResult {
         require(until >= cursor.wallMs)
+        val floor = cursor.historyFromMs ?: cursor.wallMs
+        val from = queryStart(cursor)
+        val ordered = events.distinct().filter { it.time >= from && it.time < until }.sortedBy { it.time }
+        // Before the start, only recover an observed foreground owner. Screen and keyguard
+        // state at the start were read directly from Android. Never bill this earlier history.
         var c = cursor
+        if (cursor.recoverForegroundAtStart && cursor.unlocked && cursor.screenOn && !cursor.keyguardLocked && from < floor) {
+            var owner = UsageCursor(pkg=cursor.pkg,component=cursor.component)
+            for (e in ordered) {
+                if (e.time >= floor) break
+                owner = transition(owner,e)
+                if (e.kind=="screen-on" || e.kind=="unlock") owner=owner.copy(pkg="",component="")
+            }
+            c=c.copy(pkg=if (owner.unlocked) owner.pkg else "",component=if (owner.unlocked) owner.component else "")
+        }
+        // A newly visible event can precede the last watermark. Replay state transitions
+        // through the watermark, then accumulate only previously uncredited time.
+        for (e in ordered) {
+            if (e.time >= cursor.wallMs) break
+            if (e.time >= floor) c=transition(c,e)
+        }
         val totals = mutableMapOf<String, Long>()
         val slices = mutableListOf<UsageSlice>()
         fun advance(to: Long) {
-            if (c.unlocked && c.pkg.isNotEmpty() && to > c.wallMs) {
+            if (c.screenOn && c.unlocked && !c.keyguardLocked && c.pkg.isNotEmpty() && to > c.wallMs) {
                 totals[c.pkg] = (totals[c.pkg] ?: 0) + to - c.wallMs
                 slices.add(UsageSlice(c.pkg,c.wallMs,to))
             }
             c = c.copy(wallMs = to)
         }
-        events.distinct().filter { it.time >= cursor.wallMs && it.time < until }.sortedBy { it.time }.forEach { e ->
+        for (e in ordered) {
+            if (e.time < cursor.wallMs) continue
             advance(e.time)
-            c = when (e.kind) {
-                "resume" -> c.copy(pkg = e.pkg, component = e.component)
-                "pause" -> if (c.pkg == e.pkg && c.component == e.component) c.copy(pkg = "", component = "") else c
-                "lock" -> c.copy(unlocked = false, keyguardLocked=true, pkg = "", component = "")
-                "unlock" -> c.copy(unlocked = c.screenOn,keyguardLocked=false)
-                "screen-off" -> c.copy(unlocked=false,screenOn=false,pkg="",component="")
-                "screen-on" -> c.copy(screenOn=true,unlocked=!c.keyguardLocked)
-                else -> c
-            }
+            c = transition(c,e)
         }
         advance(until)
+        c=c.copy(historyFromMs=maxOf(floor,until-EVENT_LOOKBACK_MS),
+            recoverForegroundAtStart=cursor.recoverForegroundAtStart && until-floor<EVENT_LOOKBACK_MS)
         return UsageResult(c, totals,slices)
     }
     fun apply(s: AppState, r: UsageResult): AppState = s.copy(usage = r.cursor, goals = s.goals.map { g ->

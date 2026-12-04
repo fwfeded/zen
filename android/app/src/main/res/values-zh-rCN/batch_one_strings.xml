@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="catalog_retry">应用列表未更新 · 重试</string>
+    <string name="diag_refresh">刷新状态</string>
+    <string name="diag_notifications">到点通知</string>
+    <string name="diag_allowed">已允许</string>
+    <string name="diag_disabled">未开启</string>
+    <string name="diag_silent">静音模式 · 不响铃</string>
+    <string name="diag_vibrate_mode">振动模式 · 不响铃</string>
+    <string name="diag_zero_volume">通知音量为零</string>
+    <string name="diag_sound_disabled">通知渠道未启用声音</string>
+    <string name="diag_sound_configured">渠道已配置声音</string>
+    <string name="diag_sound">声音</string>
+    <string name="diag_no_motor">设备未报告振动器</string>
+    <string name="diag_vibration_disabled">通知渠道未启用振动</string>
+    <string name="diag_vibration_configured">渠道已允许振动</string>
+    <string name="diag_vibration">振动</string>
+    <string name="diag_may_delay">可能延迟</string>
+    <string name="diag_dnd">勿扰模式</string>
+    <string name="diag_dnd_active">可能抑制声音和振动</string>
+    <string name="diag_background">后台运行</string>
+    <string name="diag_restricted">系统限制中</string>
+    <string name="diag_test_requested">测试请求已发送，请确认实际声音和振动。</string>
+    <string name="diag_help">这里显示系统可读取的设置，不代表扬声器或振动器已实际响应。部分手机还有独立的应用级铃声、振动开关，请在禅的系统通知设置中确认。静音或振动模式下不会响铃。</string>
+    <string name="diag_hide_details">收起技术详情</string>
+    <string name="diag_details">技术详情</string>
+    <string name="backup_title">备份与恢复</string>
+    <string name="backup_export">导出备份</string>
+    <string name="backup_import">恢复备份</string>
+    <string name="backup_undo">恢复上一个可用快照</string>
+    <string name="backup_busy">处理中…</string>
+    <string name="backup_saved">备份已导出</string>
+    <string name="backup_restored">恢复完成。可使用已保存的快照回到恢复前的状态。</string>
+    <string name="backup_restored_damaged">恢复完成。原数据已损坏，已保留原始文件供修复。本次恢复没有可撤销的快照。</string>
+    <string name="backup_failed">操作未完成，当前数据未替换。请检查存储空间后重试。</string>
+    <string name="backup_export_failed">导出未完成，请检查保存位置和可用空间后重试。</string>
+    <string name="backup_invalid">备份不完整、格式不支持或文件已损坏，当前数据未改变。</string>
+    <string name="backup_active">请先结束当前计时，并暂停应用目标监测，再恢复备份。</string>
+    <string name="backup_preview">恢复预览</string>
+    <string name="backup_date">备份时间 %1$s</string>
+    <string name="backup_counts">%1$d 项待办 · %2$d 天专注记录\n%3$d 条文案修改 · %4$d 张主题卡</string>
+    <string name="backup_replace">将替换本机设置和记录，并为可读取的原数据保存快照。恢复后，计时、应用监测和待办悬浮提醒保持关闭。</string>
+    <string name="backup_confirm">确认恢复</string>
+    <string name="backup_help">包含设置、待办、专注统计、应用目标、文案修改及已导入的主题卡，不包含系统权限、通知内容和自动定位历史。备份含有个人文字和图片，请妥善保存。恢复会替换本机数据，不合并；仅保留一次恢复前的快照供撤销，清除全部本地数据时一并删除。已导出的文件由你自行管理。</string>
+</resources>

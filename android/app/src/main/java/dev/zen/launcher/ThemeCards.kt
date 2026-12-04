@@ -6,6 +6,11 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
 import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
 
 internal object ThemeCards {
@@ -25,14 +30,21 @@ internal object ThemeCards {
         ThemeCardFormat.validate(theme.card)
         (listOf(theme.card.day,theme.card.night)+theme.card.variants.values+listOf(theme.card.nightOverlay).filter{it.isNotEmpty()}).all{File(folder(theme.id),it).isFile}
     }.getOrDefault(false)
-    @Synchronized fun stage(input:InputStream):InstalledTheme {
+    @Synchronized fun stage(input:InputStream,forRestore:Boolean=false):InstalledTheme {
         val (card,images)=ThemeCardFormat.read(input)
         // Reimporting the identical card reuses its ID, including associated quote edits.
         // Compare both manifest and bytes: a same-named card with new artwork remains distinct.
-        entries.firstOrNull{entry->entry.card==card && runCatching{
+        if(!forRestore)entries.firstOrNull{entry->entry.card==card && runCatching{
             images.all{(name,bytes)->val file=File(folder(entry.id),name);file.length()==bytes.size.toLong()&&file.readBytes().contentEquals(bytes)}
         }.getOrDefault(false)}?.let{return it}
-        check(entries.size<20){"limit"}
+        check(forRestore||entries.size<20){"limit"}
+        validateImages(images)
+        val installed=InstalledTheme("card-${UUID.randomUUID()}",card);val dir=folder(installed.id)
+        check(dir.mkdirs())
+        try{images.forEach{(name,bytes)->File(dir,name).writeBytes(bytes)}}catch(e:Exception){dir.deleteRecursively();throw e}
+        return installed
+    }
+    internal fun validateImages(images:Map<String,ByteArray>){
         // Inspect and decode each image before any directory is committed. A valid extension is insufficient.
         images.values.forEach{bytes->
             val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
@@ -42,10 +54,20 @@ internal object ThemeCards {
             val decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.size)?:error("image")
             decoded.recycle()
         }
-        val installed=InstalledTheme("card-${UUID.randomUUID()}",card);val dir=folder(installed.id)
-        check(dir.mkdirs())
-        try{images.forEach{(name,bytes)->File(dir,name).writeBytes(bytes)}}catch(e:Exception){dir.deleteRecursively();throw e}
-        return installed
+    }
+    @Synchronized internal fun writeArchive(theme:InstalledTheme,output:OutputStream){
+        ThemeCardFormat.validate(theme.card)
+        val card=theme.card
+        val names=(listOf(card.day,card.night)+card.variants.values+listOf(card.nightOverlay).filter{it.isNotEmpty()}).distinct()
+        val destination=object:java.io.FilterOutputStream(output){override fun close(){flush()}}
+        ZipOutputStream(destination).use{zip->
+        zip.putNextEntry(ZipEntry("theme.json"));zip.write(Json.encodeToString(card).toByteArray(Charsets.UTF_8));zip.closeEntry()
+        names.forEach{name->
+            val file=File(folder(theme.id),name)
+            require(file.isFile&&file.length() in 1..ThemeCardFormat.MAX_IMAGE.toLong()){"image"}
+            zip.putNextEntry(ZipEntry(name));file.inputStream().use{it.copyTo(zip)};zip.closeEntry()
+        }
+        }
     }
     @Synchronized fun bitmap(theme:InstalledTheme,dark:Boolean,weather:String):Bitmap {
         return imageBitmap(theme,theme.card.image(dark,weather))

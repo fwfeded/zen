@@ -30,17 +30,18 @@ internal object UiLanguage {
             else Resources.getSystem().configuration.locales[0]
         return Locale.forLanguageTag(supported(original))
     }
-    fun wrap(context:Context):Context {
+    fun wrap(context:Context,locale:Locale=currentLocale):Context {
         val config=Configuration(context.resources.configuration)
-        config.setLocales(LocaleList(resolveLocale(context)))
+        config.setLocales(LocaleList(locale))
         return context.createConfigurationContext(config)
     }
     fun resources():Resources? {
         val app=application?:return null
-        val tag=currentLocale.toLanguageTag()
+        val locale=currentLocale
+        val tag=locale.toLanguageTag()
         val existing=cached
         if(existing?.first==tag)return existing.second.resources
-        return wrap(app).also{cached=tag to it}.resources
+        return wrap(app,locale).also{cached=tag to it}.resources
     }
     fun choose(activity:MainActivity,tag:String){
         require(tag in listOf("","en","zh-CN","zh-TW"))

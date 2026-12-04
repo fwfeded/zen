@@ -22,7 +22,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
-import androidx.core.graphics.drawable.toBitmap
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.lifecycle.Lifecycle
@@ -43,6 +42,9 @@ import java.util.Locale
 
 val ZenSerif=FontFamily(Font(R.font.zen_serif))
 @Composable fun ZenRoot(a:MainActivity) {
+    val backups=a.zen().backups
+    val backupLanguage by remember(backups){backups.state.map{it.languageToApply}.distinctUntilChanged()}.collectAsState(null)
+    LaunchedEffect(backupLanguage){backupLanguage?.let{tag->UiLanguage.choose(a,tag);backups.languageApplied()}}
     val stored by a.zen().store.state.collectAsState()
     val storeError by a.zen().store.error.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -61,21 +63,21 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
                         now=System.currentTimeMillis()
                         val elapsed=android.os.SystemClock.elapsedRealtime()
                         if(running&&elapsed-lastSettlement>=15_000){
-                            lastSettlement=elapsed;a.perform({a.zen().platform.settleTimer()})
+                            lastSettlement=elapsed;a.perform({a.zen().platform.settleTimer("foreground-tick")})
                         }
                         delay(EnergyPolicy.tickDelay(running,now))
                     }
                 }
             }
         }
-        finally { active=false;a.perform({a.zen().platform.settleTimer()}) }
+        finally { active=false;a.perform({a.zen().platform.settleTimer("activity-leave")}) }
     } }
     val boot=remember(a) { bootId(a) }
     val s=remember(stored,now) {FocusLedger.advance(stored,android.os.SystemClock.elapsedRealtime(),now,boot,currentZone())}
     val quiet=FocusFlow.quiet(s)
     var expandedHome by rememberSaveable(s.timer.session){mutableStateOf(false)}
     LaunchedEffect(s.timer.status,stored.timer.generation) {
-        if(s.timer.status=="complete"&&stored.timer.status=="running")a.perform({a.zen().platform.settleTimer()})
+        if(s.timer.status=="complete"&&stored.timer.status=="running")a.perform({a.zen().platform.settleTimer("foreground-deadline")})
     }
     val dark=isNight(s,now);val p=palette(s.settings.theme,dark)
     val colors=remember(dark,p){if(dark)darkColorScheme(primary=p.accent,onPrimary=p.sky,surface=p.paper,onSurface=p.ink,background=p.sky,onBackground=p.ink,secondary=p.muted)
@@ -117,12 +119,14 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
             }
         }) {
             ZenHomeBackHandler(a)
-            Landscape(stored,now,active && !quiet && a.panel.isEmpty(),if(quiet)null else sceneInteraction)
+            Landscape(stored,now,active,if(quiet)null else sceneInteraction,visible=!quiet && a.panel.isEmpty())
             Box(if(a.panel.isEmpty())Modifier else Modifier.clearAndSetSemantics {}) {
                 if(quiet&&!expandedHome)QuietFocusHome(a,s,p,dark){expandedHome=true}
                 else Home(a,s,now,dark,p,quiet){expandedHome=false}
             }
-            if(a.panel.isNotEmpty()) ZenPanel(a,s.settings.motion,p.paper){Panels(a,stored,now/60_000*60_000)}
+            PlanningNoteSessionProvider(stored.notes){
+                if(a.panel.isNotEmpty()) ZenPanel(a,s.settings.motion,p.paper){Panels(a,stored,now/60_000*60_000)}
+            }
             if(active&&stored.timer.status=="complete"&&!stored.timer.completionAcknowledged) {
                 val completedGeneration=stored.timer.generation
                 AlertDialog(onDismissRequest={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)})},
@@ -144,12 +148,15 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
 /** Only the new page exists: no duplicate controls, stale routes or delayed click handlers. */
 @Composable internal fun PanelArrival(route:String,motion:Boolean,content:@Composable ()->Unit) {
     key(route) {
-        val arrival=remember { Animatable(if(motion).86f else 1f) }
-        LaunchedEffect(motion) { arrival.animateTo(1f,tween(if(motion)160 else 0)) }
-        Box(Modifier.graphicsLayer {
-            alpha=arrival.value
-            translationY=(1f-arrival.value)/.14f*6.dp.toPx()
-        }) { content() }
+        val arrival=remember { if(motion)Animatable(.86f) else null }
+        val modifier=if(motion&&arrival!=null){
+            LaunchedEffect(arrival){arrival.animateTo(1f,tween(160))}
+            Modifier.graphicsLayer {
+                alpha=arrival.value
+                translationY=(1f-arrival.value)/.14f*6.dp.toPx()
+            }
+        }else Modifier
+        Box(modifier) { content() }
     }
 }
 @Composable private fun Home(a:MainActivity,s:AppState,now:Long,dark:Boolean,p:Palette,canCollapse:Boolean=false,onCollapse:()->Unit={}) {
@@ -274,11 +281,17 @@ internal fun homeAppsSlotHeight(settings:Settings,fontScale:Float=1f)=homeIconSi
         "back"->{line(14f,6f,8f,12f);line(8f,12f,14f,18f)}
         "next"->{line(10f,6f,16f,12f);line(16f,12f,10f,18f)}
         "plus"->{line(12f,5f,12f,19f);line(5f,12f,19f,12f)}
+        "play"->{drawCircle(color.copy(alpha=.25f),10*unit,Offset(12*unit,12*unit),style=Stroke(stroke));path("M10 8L16 12L10 16Z")}
+        "timer"->{drawCircle(color,8.5f*unit,Offset(12*unit,12*unit),style=Stroke(stroke));path("M12 6.5V12L15.5 14")}
         else->repeat(3){drawCircle(color,1.1.dp.toPx(),Offset((5+it*7)*unit,12*unit))}
     }
 } }
 @Composable fun AppIcon(entry:AppEntry,modifier:Modifier=Modifier){
     val pixels=with(LocalDensity.current){44.dp.roundToPx()}.coerceIn(72,192)
-    val bitmap=remember(entry.pkg,entry.icon,pixels){entry.icon.toBitmap(pixels,pixels).asImageBitmap()}
-    Image(bitmap,contentDescription=null,modifier=modifier)
+    val bitmap by produceState(AppIconCache.peek(entry,pixels),entry,pixels){
+        value=runCatching{AppIconCache.load(entry,pixels)}.getOrNull()
+    }
+    val ready=bitmap
+    if(ready!=null)Image(ready.asImageBitmap(),contentDescription=null,modifier=modifier)
+    else Box(modifier)
 }

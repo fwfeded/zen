@@ -7,7 +7,8 @@ import java.util.UUID
 @Serializable data class Rhythm(val id:String=UUID.randomUUID().toString(),val focus:Int,val rest:Int,
     val focusSeconds:Int?=null,val restSeconds:Int?=null)
 fun defaultRhythms()=listOf(Rhythm("short",15,5),Rhythm("standard",25,5),Rhythm("long",45,10))
-@Serializable data class Todo(val id:String=UUID.randomUUID().toString(),val date:String,val text:String,val done:Boolean=false)
+@Serializable data class Todo(val id:String=UUID.randomUUID().toString(),val date:String,val text:String,val done:Boolean=false,
+    val nextStep:String="",val listId:String?=null)
 object DailyTools {
     fun valid(focus:Int,rest:Int)=focus in 1..1440 && rest in 1..1440
     fun validSeconds(focus:Int,rest:Int)=focus in 1..MAX_DURATION_SECONDS && rest in 1..MAX_DURATION_SECONDS
@@ -42,7 +43,7 @@ object DailyTools {
     fun completeTodo(s:AppState,id:String,done:Boolean)=s.copy(todos=s.todos.map{if(it.id==id)it.copy(done=done)else it})
     fun moveTodo(s:AppState,id:String,today:String):AppState {
         val target=LocalDate.parse(today)
-        return s.copy(todos=s.todos.map{if(it.id==id&&!it.done&&LocalDate.parse(it.date)<target)it.copy(date=today)else it})
+        return s.copy(todos=s.todos.map{if(it.id==id&&!it.done&&(it.date.isEmpty()||LocalDate.parse(it.date)<target))it.copy(date=today)else it})
     }
     fun periodDays(date:LocalDate,month:Boolean):List<LocalDate> {
         val first=if(month)date.withDayOfMonth(1)else date.minusDays(date.dayOfWeek.value-1L)

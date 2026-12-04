@@ -8,8 +8,15 @@
     <string name="timer_alert_sound">Sound only</string>
     <string name="timer_alert_vibrate">Vibration only</string>
     <string name="timer_alert_silent">No sound or vibration</string>
-    <string name="timer_alert_settings">Sound and vibration settings</string>
+    <string name="timer_alert_settings">System notification settings</string>
+    <string name="timer_alert_system">Follow system settings</string>
+    <string name="timer_alert_app_help">Check sound, vibration and the Timer completion category for Zen.</string>
     <string name="timer_test_button">Test alert</string>
     <string name="timer_test_title">Timer alert test</string>
     <string name="timer_test_body">This uses the same sound and vibration settings as timer completion.</string>
+    <string name="timer_repeat_title">Alert duration</string>
+    <string name="timer_repeat_once">Once</string>
+    <string name="timer_repeat_seconds">%1$d s</string>
+    <string name="timer_repeat_help">Repeats sound and vibration according to system settings. No sound in silent or vibrate mode.</string>
+    <string name="timer_repeat_stop">Stop alert</string>
 </resources>

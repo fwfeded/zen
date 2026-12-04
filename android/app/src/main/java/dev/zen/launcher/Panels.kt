@@ -54,24 +54,27 @@ import androidx.compose.ui.platform.testTag
     fun settings(change:(Settings)->Settings){a.editState{it.copy(settings=change(it.settings))}}
     when(a.panel){
         "search"->SearchPanel(a)
-        "settings"->PanelColumn(tr(R.string.ui_df3d58c7d84b, "设置"),a){
-            PanelLink(tr(R.string.ui_b5d4ccb3e850, "桌面与退出")){a.showHomeRecovery()}
-            PanelLink(tr(R.string.ui_8ff968dd2fd6, "重点通知")){a.panel="notifications"}
-            PanelLink(tr(R.string.ui_02f0668b446f, "首页应用")){a.panel="favorites"}
-            PanelLink(tr(R.string.ui_1832287c33c0, "应用提醒")){a.panel="reminder-settings"}
-            HorizontalDivider()
-            PanelLink(tr(R.string.ui_9a86da03a656, "专注计时"),tr(R.string.ui_b0689bd31d09, "%1\$s 专注 / %2\$s 休息", durationSecondsText(s.settings.focusDurationSeconds), durationSecondsText(s.settings.restDurationSeconds))){a.panel="timer"}
-            PanelLink(tr(R.string.ui_305471d2e26d, "专注统计")){a.panel="calendar"}
-            PanelLink(tr(R.string.ui_788db1cfec2a, "主题"),themes[s.settings.theme]?:""){a.panel="themes"}
-            PanelLink(tr(R.string.ui_4d947325473f, "天气"),if(s.weather.city==null)""else cityDisplayName(s.weather.city)){a.panel="weather"}
-            PanelLink(tr(R.string.ui_b0d7729ed342, "文案设置")){a.panel="preferences"}
-            PanelLink(tr(R.string.ui_127527c89c51, "语言 / Language"),UiLanguage.selectionLabel(a)){a.panel="language"}
-            ToggleRow(tr(R.string.energy_saving,"省电模式"),s.settings.energySaving,help=tr(R.string.energy_saving_detail,"暂停背景动画，自动定位间隔改为 15 分钟。计时与提醒照常；也会跟随系统省电模式。")){v->settings{it.copy(energySaving=v)}}
-            HorizontalDivider()
-            PanelLink(tr(R.string.ui_27c47c1d0630, "权限与数据")){a.panel="permissions"}
-            val updateState by a.appUpdates.state.collectAsState()
-            PanelLink(tr(R.string.ui_42e40f432b6d, "版本更新"),updateState.release?.let{tr(R.string.ui_0711e635bd8d,"新版本 %1\$s",it.versionName)}?:BuildConfig.VERSION_NAME){a.panel="updates"}
-            Text(tr(R.string.ui_d06be788976e, "禅 %1\$s · 保持此刻", BuildConfig.VERSION_NAME),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
+        "settings"->LazyPanel(tr(R.string.ui_df3d58c7d84b, "设置"),a){
+            item { PanelLink(tr(R.string.ui_b5d4ccb3e850, "桌面与退出")){a.showHomeRecovery()} }
+            item { PanelLink(tr(R.string.ui_8ff968dd2fd6, "重点通知")){a.panel="notifications"} }
+            item { PanelLink(tr(R.string.ui_02f0668b446f, "首页应用")){a.panel="favorites"} }
+            item { PanelLink(tr(R.string.ui_1832287c33c0, "应用提醒")){a.panel="reminder-settings"} }
+            item { HorizontalDivider() }
+            item { PanelLink(tr(R.string.ui_9a86da03a656, "专注计时"),tr(R.string.ui_b0689bd31d09, "%1\$s 专注 / %2\$s 休息", durationSecondsText(s.settings.focusDurationSeconds), durationSecondsText(s.settings.restDurationSeconds))){a.panel="timer"} }
+            item { PanelLink(tr(R.string.ui_305471d2e26d, "专注统计")){a.panel="calendar"} }
+            item { PanelLink(tr(R.string.ui_788db1cfec2a, "主题"),themes[s.settings.theme]?:""){a.panel="themes"} }
+            item { PanelLink(tr(R.string.ui_4d947325473f, "天气"),if(s.weather.city==null)""else cityDisplayName(s.weather.city)){a.panel="weather"} }
+            item { PanelLink(tr(R.string.ui_b0d7729ed342, "文案设置")){a.panel="preferences"} }
+            item { PanelLink(tr(R.string.ui_127527c89c51, "语言 / Language"),UiLanguage.selectionLabel(a)){a.panel="language"} }
+            item { ToggleRow(tr(R.string.energy_saving,"省电模式"),s.settings.energySaving,help=tr(R.string.energy_saving_detail,"暂停背景动画，自动定位间隔改为 15 分钟。计时与提醒照常；也会跟随系统省电模式。")){v->settings{it.copy(energySaving=v)}} }
+            item { HorizontalDivider() }
+            item { PanelLink(tr(R.string.ui_27c47c1d0630, "权限与数据")){a.panel="permissions"} }
+            item { PanelLink(tr(R.string.backup_title,"备份与恢复")){a.panel="backup"} }
+            item {
+                val updateState by a.appUpdates.state.collectAsState()
+                PanelLink(tr(R.string.ui_42e40f432b6d, "版本更新"),updateState.release?.let{tr(R.string.ui_0711e635bd8d,"新版本 %1\$s",it.versionName)}?:BuildConfig.VERSION_NAME){a.panel="updates"}
+            }
+            item { Text(tr(R.string.ui_d06be788976e, "禅 %1\$s · 保持此刻", BuildConfig.VERSION_NAME),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
         }
         "language"->LanguagePanel(a)
         "home"->PanelColumn(tr(R.string.ui_b5d4ccb3e850, "桌面与退出"),a){
@@ -90,11 +93,11 @@ import androidx.compose.ui.platform.testTag
         "reminder-settings"->PanelColumn(tr(R.string.ui_1832287c33c0, "应用提醒"),a){
             PanelLink(tr(R.string.ui_641d22a588c0, "提醒应用"),tr(R.string.ui_320aa2633f7b, "已选 %1\$s 个", s.settings.reminderPackages.size)){a.panel="reminders"}
             PanelLink(tr(R.string.ui_43fc32e85fb2, "进行中的目标"),if(s.goals.isEmpty())tr(R.string.ui_97d8e3142640, "暂无目标") else tr(R.string.ui_10600168d18f, "%1\$s 个目标", s.goals.size)){a.panel="goals"}
-            ToggleRow(tr(R.string.ui_1255d4306802, "提醒时振动"),s.settings.vibration){v->settings{it.copy(vibration=v)}}
+            GoalNotificationLink(a,s.settings.vibration,vibrationSettings=true)
             SnoozeSettings(a,s)
         }
         "favorites","reminders"->AppManagement(a,s,a.panel=="favorites")
-        "goal-new","goal-permissions"->GoalInput(a)
+        "goal-new","goal-permissions"->GoalInput(a,s)
         "goals"->PanelColumn(tr(R.string.ui_43fc32e85fb2, "进行中的目标"),a){
             if(s.monitorMessage.isNotEmpty())Text(s.monitorMessage,fontSize=12.sp)
             if(s.goals.isEmpty())Text(tr(R.string.ui_d87ddd7a8b17, "从提醒名单中的应用开始一个目标。"))
@@ -103,6 +106,8 @@ import androidx.compose.ui.platform.testTag
         }
         "goal-detail"->GoalDetail(a,s)
         "timer"->RhythmPanel(a,s)
+        "timer-diagnostics"->TimerDiagnosticPanel(a)
+        "backup"->BackupPanel(a)
         "focus-note"->FocusNotePanel(a,s)
         "calendar"->FocusStatistics(a,s,now)
         "todo"->TodoPanel(a,s,now)
@@ -155,7 +160,10 @@ import androidx.compose.ui.platform.testTag
 
 @Composable fun SearchPanel(a:MainActivity){
     var query by remember{mutableStateOf("")}
-    LazyPanel(tr(R.string.ui_4c2f7d4f1ced, "查找应用"),a,pinned={OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text(tr(R.string.ui_3202fa3359cf, "输入应用名称"))},singleLine=true)}){
+    LazyPanel(tr(R.string.ui_4c2f7d4f1ced, "查找应用"),a,pinned={
+        CatalogRetry(a)
+        OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text(tr(R.string.ui_3202fa3359cf, "输入应用名称"))},singleLine=true)
+    }){
         if(query.isNotBlank()){
             val results=a.apps.filter{it.name.contains(query.trim(),true)}
             if(results.isEmpty())item{Text(tr(R.string.ui_dfebb40ebaab, "没有找到匹配的应用"))}
@@ -166,6 +174,7 @@ import androidx.compose.ui.platform.testTag
 @Composable fun AppManagement(a:MainActivity,s:AppState,favorites:Boolean){
     var query by remember{mutableStateOf("")}
     LazyPanel(if(favorites)tr(R.string.ui_02f0668b446f, "首页应用") else tr(R.string.ui_641d22a588c0, "提醒应用"),a,pinned={
+        CatalogRetry(a)
         if(favorites)Row(Modifier.fillMaxWidth().heightIn(min=52.dp),verticalAlignment=Alignment.CenterVertically){
             Text(tr(R.string.ui_6e953c2f1169, "默认折叠应用栏"),Modifier.weight(1f))
             Switch(s.settings.collapseHomeApps,onCheckedChange={enabled->
@@ -208,7 +217,29 @@ import androidx.compose.ui.platform.testTag
         }
     }
 }
-@Composable fun GoalInput(a:MainActivity){
+@Composable private fun CatalogRetry(a:MainActivity){
+    if(a.catalogError)TextButton(onClick={a.retryApps()},modifier=Modifier.testTag("catalog-retry")){
+        Text(tr(R.string.catalog_retry,"应用列表未更新 · 重试"))
+    }
+}
+@Composable private fun GoalNotificationLink(a: MainActivity, legacyOptIn: Boolean, vibrationSettings: Boolean = false) {
+    val platform = a.zen().platform
+    val access = remember(a.permissionsVersion) { platform.goalNotificationAccess() }
+    val needsVibrationSetup = remember(a.permissionsVersion,legacyOptIn) { a.needsGoalVibrationSetup(legacyOptIn) }
+    if (!vibrationSettings && access==GoalNotificationAccess.ENABLED && !needsVibrationSetup) return
+    val detail = when {
+        access==GoalNotificationAccess.APP_BLOCKED -> tr(R.string.goal_app_notifications_blocked,"应用通知已关闭。开启后可恢复监测，已有目标和累计用时会保留。")
+        access!=GoalNotificationAccess.ENABLED -> tr(R.string.goal_notifications_blocked,"目标提醒已关闭。重新开启后，仍在进行且已到点的目标会提醒一次。")
+        needsVibrationSetup -> tr(R.string.goal_vibration_migration,"你此前选择了振动。请在系统的“目标提醒”中开启振动。")
+        platform.goalChannelVibrates() -> tr(R.string.goal_vibration_on,"系统已启用振动")
+        else -> tr(R.string.goal_vibration_off,"系统已关闭振动")
+    }
+    PanelLink(if (vibrationSettings) tr(R.string.ui_1255d4306802,"提醒时振动") else tr(R.string.goal_notification_settings,"打开通知设置"),detail) {
+        a.goalNotificationSettings()
+    }
+}
+
+@Composable fun GoalInput(a:MainActivity,s:AppState){
     a.permissionsVersion
     var text by rememberSaveable{mutableStateOf("")};var minutes by rememberSaveable{mutableIntStateOf(10)}
     PanelColumn(tr(R.string.ui_b88719b8d536, "设置应用提醒"),a){
@@ -219,7 +250,7 @@ import androidx.compose.ui.platform.testTag
             ChoiceRow(listOf(5,10,15,30).map{it.toString() to tr(R.string.ui_3892529bc623, "%1\$s 分钟", it)},minutes.toString()){minutes=it.toInt()}
         }
         if(!a.zen().platform.hasUsage())PanelLink(tr(R.string.ui_fc86468672c6, "允许使用情况访问"),tr(R.string.ui_c3dc778f2503, "切出与锁屏暂停，需要系统授权")){a.usagePermission()}
-        if(!a.zen().platform.hasNotifications())PanelLink(tr(R.string.ui_3834f9cf9f9b, "开启通知"),tr(R.string.ui_9dc8c514eeb4, "后台提醒会通过系统通知送达")){a.requestNotification()}
+        GoalNotificationLink(a,s.settings.vibration)
         Text(tr(R.string.ui_26081dbc5f71, "仅累计这个应用实际在前台的时间。运行时有一条可停止的监测通知。"),fontSize=12.sp)
         Button(onClick={if(a.panel=="goal-new")a.createGoal(text,minutes)else a.selected?.let{a.openApp(it)}},enabled=(a.panel!="goal-new"||text.isNotBlank())&&a.zen().platform.hasUsage()&&a.zen().platform.hasNotifications()){Text(if(a.panel=="goal-new")tr(R.string.ui_0676c4de51ec, "创建提醒并打开")else tr(R.string.ui_e3b8a076e71b, "继续提醒并打开"))}
         TextButton(onClick={a.selected?.let{a.launch(it)}}){Text(tr(R.string.ui_5e22c59d8c70, "直接打开，不提醒"))}
@@ -233,6 +264,7 @@ import androidx.compose.ui.platform.testTag
         Text(g.text,fontFamily=ZenSerif,fontSize=19.sp);Text(tr(R.string.ui_b5ae6154a7ee, "已使用 %1\$s · %2\$s", durationText(g.usedMs), if(g.active)tr(R.string.ui_1ab99b6e6e11, "监测中") else tr(R.string.ui_eb0c326b60ae, "已暂停")))
         if(s.monitorMessage.isNotEmpty())Text(s.monitorMessage,fontSize=12.sp)
         Text(tr(R.string.ui_4e830155f4ea, "下次提醒：累计 %1\$s%2\$s", durationText(g.thresholdMs), if(g.notified)tr(R.string.ui_0d508a90b58e, "（已提醒，可延后再次提醒）") else ""),fontSize=12.sp)
+        GoalNotificationLink(a,s.settings.vibration)
         Button(onClick={a.apps.find{it.pkg==g.pkg}?.let{a.openApp(it)}?:run{a.message=tr(R.string.ui_691738cee78f, "此应用已不可用。")}}){Text(if(g.active)tr(R.string.ui_a3bba31ccfb9, "返回应用") else tr(R.string.ui_024fb39818de, "恢复并进入应用"))}
         if(g.active)TextButton(onClick={a.perform({a.zen().platform.snooze(g.id)})}){Text(tr(R.string.ui_b74894890a15, "延后提醒 · %1\$s", durationSecondsText(s.settings.snoozeDurationSeconds)))}
         if(!edit)TextButton(onClick={edit=true}){Text(tr(R.string.ui_626241323b3b, "修改目标"))}

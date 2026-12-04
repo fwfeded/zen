@@ -8,8 +8,15 @@
     <string name="timer_alert_sound">僅聲音</string>
     <string name="timer_alert_vibrate">僅振動</string>
     <string name="timer_alert_silent">無聲音和振動</string>
-    <string name="timer_alert_settings">聲音與振動設定</string>
+    <string name="timer_alert_settings">系統通知設定</string>
+    <string name="timer_alert_system">跟隨系統</string>
+    <string name="timer_alert_app_help">檢查禪的鈴聲、振動及「專注計時到點」通知。</string>
     <string name="timer_test_button">測試提醒</string>
     <string name="timer_test_title">計時提醒測試</string>
     <string name="timer_test_body">這與計時結束使用相同的聲音和振動設定。</string>
+    <string name="timer_repeat_title">提醒時長</string>
+    <string name="timer_repeat_once">一次</string>
+    <string name="timer_repeat_seconds">%1$d 秒</string>
+    <string name="timer_repeat_help">重複聲音與震動，遵循系統設定；靜音或震動模式不響鈴。</string>
+    <string name="timer_repeat_stop">停止提醒</string>
 </resources>

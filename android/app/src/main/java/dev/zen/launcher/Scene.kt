@@ -141,14 +141,15 @@ private data class SceneBackdrop(val theme:String,val dark:Boolean,val weather:S
     return backdrop
 }
 
-@Composable fun Landscape(s:AppState,now:Long,active:Boolean,interaction:SceneInteraction?=null) {
+@Composable fun Landscape(s:AppState,now:Long,active:Boolean,interaction:SceneInteraction?=null,visible:Boolean=true) {
     val dark=isNight(s,now);val p=palette(s.settings.theme,dark)
     val weather=if(WeatherRules.usable(s.weather,now))WeatherRules.category(s.weather.code,s.weather.wind) else "unknown"
     val context=LocalContext.current
     val backdrop=rememberBackdrop(s.settings.theme,dark,weather)
-    val power=context.getSystemService(android.os.PowerManager::class.java)
-    var systemSaving by remember { mutableStateOf(power.isPowerSaveMode) }
-    var animatorsEnabled by remember { mutableStateOf(android.animation.ValueAnimator.areAnimatorsEnabled()) }
+    val power=remember(context){context.getSystemService(android.os.PowerManager::class.java)}
+    var systemSaving by remember { mutableStateOf(false) }
+    var animatorsEnabled by remember { mutableStateOf(false) }
+    // System preferences can change behind a panel. Observe once per foreground session.
     DisposableEffect(context,active) {
         val receiver=object:android.content.BroadcastReceiver(){
             override fun onReceive(c:Context,i:android.content.Intent){systemSaving=power.isPowerSaveMode}
@@ -156,7 +157,7 @@ private data class SceneBackdrop(val theme:String,val dark:Boolean,val weather:S
         val observer=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())){
             override fun onChange(selfChange:Boolean){animatorsEnabled=android.animation.ValueAnimator.areAnimatorsEnabled()}
         }
-        if(active){
+        if(active)PerformanceTrace.measure("scene.observe"){
             androidx.core.content.ContextCompat.registerReceiver(context,receiver,
                 android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
             context.contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE),false,observer)
@@ -165,7 +166,7 @@ private data class SceneBackdrop(val theme:String,val dark:Boolean,val weather:S
         onDispose{if(active){context.unregisterReceiver(receiver);context.contentResolver.unregisterContentObserver(observer)}}
     }
     val card=ThemeCards.find(s.settings.theme)?.card
-    val moving=card?.effect!="none" && card?.strength!=0f && SceneMotion.isEnabled(active,s.settings.motion,EnergyPolicy.saving(s.settings.energySaving,systemSaving),animatorsEnabled)
+    val moving=card?.effect!="none" && card?.strength!=0f && SceneMotion.isEnabled(active&&visible,s.settings.motion,EnergyPolicy.saving(s.settings.energySaving,systemSaving),animatorsEnabled)
     var clock by remember { mutableStateOf(SceneMotionClock()) }
     LaunchedEffect(moving) {
         clock=clock.advance(System.nanoTime(),false)

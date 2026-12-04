@@ -6,7 +6,7 @@
 
 ## 1. 下载并打开
 
-系统需要 Android 10 或以上。在 [官方 Releases](https://github.com/fwfeded/zen/releases/latest) 下载当前版本的 **APK**，0.5.8-diagnostic 对应 `zen-33.apk`，约 22.2 MiB。不要下载 GitHub 自动生成的 Source code 压缩包来安装。
+系统需要 Android 10 或以上。在 [官方 Releases](https://github.com/fwfeded/zen/releases/latest) 下载当前版本的 **APK**，0.6.4 对应 `zen-39.apk`，约 22.5 MiB。不要下载 GitHub 自动生成的 Source code 压缩包来安装。
 
 打开文件后按 Android 提示安装；系统可能要求为浏览器或文件管理器允许此安装来源。已经装过禅的用户，直接用同签名版本覆盖安装即可，不要先卸载。
 
@@ -59,6 +59,6 @@
 
 0.5.5 已内置更新地址，在版本更新页检查、下载，由 Android 确认覆盖安装。旧版首次配置步骤见 [更新指南](UPDATES.md)。
 
-待办、专注记录和设置在本机保存，目前没有云同步或完整导出恢复。**卸载、清除应用数据会删除这些记录**；更换桌面和正常覆盖更新无需清除数据。
+待办、笔记、专注记录和设置保存在本机。可从 **设置 → 备份与恢复** 导出备份。升级时使用同签名 APK 覆盖安装以保留记录。
 
 至此已经可以日常使用。需要进一步配置时，再查阅 [完整手册](USER_GUIDE.md)；遇到提醒、定位或安装问题，查看 [常见问题](FAQ.md)。

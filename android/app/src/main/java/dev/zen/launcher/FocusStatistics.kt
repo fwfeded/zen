@@ -35,6 +35,14 @@ internal fun statisticsSelectionForPeriod(anchor:LocalDate,selected:LocalDate,to
 }
 
 private val statisticsDateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},restore={LocalDate.ofEpochDay(it)})
+private val weekdayNames=listOf(
+    R.string.ui_51a75f4634df to "一",R.string.ui_084b42f6e95e to "二",R.string.ui_a4c3313deb18 to "三",
+    R.string.ui_754a9d5828d5 to "四",R.string.ui_c9b87f516a38 to "五",R.string.ui_de07b5383874 to "六",R.string.ui_85217f7aff77 to "日"
+)
+private fun weekdayLabel(day:DayOfWeek):String{
+    val (resource,fallback)=weekdayNames[day.ordinal]
+    return tr(resource,fallback)
+}
 
 @Composable fun FocusStatistics(a:MainActivity,s:AppState,now:Long){
     val today=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -42,7 +50,7 @@ private val statisticsDateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},res
     var selected by rememberSaveable(stateSaver=statisticsDateSaver){mutableStateOf(today)}
     var monthly by rememberSaveable{mutableStateOf(false)};var calendar by rememberSaveable{mutableStateOf(false)}
     var explanation by rememberSaveable{mutableStateOf(false)}
-    val days=DailyTools.periodDays(anchor,monthly)
+    val days=remember(anchor,monthly){DailyTools.periodDays(anchor,monthly)}
     val total=DailyTools.total(s.daily,days);val c=MaterialTheme.colorScheme
     fun dateLabel(day:LocalDate)=if(day.year!=today.year||days.first().year!=days.last().year)"${day.year}.${day.monthValue}.${day.dayOfMonth}"else"${day.monthValue}.${day.dayOfMonth}"
 
@@ -72,7 +80,7 @@ private val statisticsDateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},res
             TextButton(onClick={calendar=false},modifier=Modifier.testTag("stats-bars")){Text(tr(R.string.ui_fe876b69882f, "柱图"),color=if(!calendar)c.primary else c.secondary)}
             TextButton(onClick={selected=statisticsSelectionForPeriod(anchor,selected,today,monthly=true);calendar=true;monthly=true},modifier=Modifier.testTag("stats-calendar")){Text(tr(R.string.ui_a00f295cfbb0, "日历"),color=if(calendar)c.primary else c.secondary)}
         }
-        if(calendar)FocusMonth(s,anchor,today,selected){selected=it}
+        if(calendar)FocusMonth(s,days,today,selected){selected=it}
         else FocusBars(s,days,today,selected,monthly){selected=it}
         Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.SpaceBetween){
             Text("${selected.monthValue}.${selected.dayOfMonth}",fontSize=13.sp)
@@ -110,7 +118,7 @@ private val statisticsDateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},res
                                 .background(Brush.verticalGradient(listOf(lerp(c.surface,c.primary,if(day==selected).95f else .58f),lerp(c.surface,c.primary,if(day==selected).55f else .30f)))))
                             else Box(Modifier.size(4.dp).border(1.dp,c.secondary.copy(alpha=if(day>today).22f else .5f),RoundedCornerShape(50)))
                         }
-                        Text(if(monthly)day.dayOfMonth.toString() else listOf(tr(R.string.ui_51a75f4634df, "一"),tr(R.string.ui_084b42f6e95e, "二"),tr(R.string.ui_a4c3313deb18, "三"),tr(R.string.ui_754a9d5828d5, "四"),tr(R.string.ui_c9b87f516a38, "五"),tr(R.string.ui_de07b5383874, "六"),tr(R.string.ui_85217f7aff77, "日"))[day.dayOfWeek.value-1],fontSize=11.sp,color=if(day==selected)c.primary else c.secondary,modifier=Modifier.padding(top=6.dp))
+                        Text(if(monthly)day.dayOfMonth.toString() else weekdayLabel(day.dayOfWeek),fontSize=11.sp,color=if(day==selected)c.primary else c.secondary,modifier=Modifier.padding(top=6.dp))
                     }
                 }
             }
@@ -119,14 +127,16 @@ private val statisticsDateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},res
     Text(if(monthly)tr(R.string.ui_c213b49a408e, "min · 横滑查看") else "min",Modifier.fillMaxWidth(),textAlign=TextAlign.End,fontSize=11.sp,color=c.secondary)
 }
 
-@Composable private fun FocusMonth(s:AppState,anchor:LocalDate,today:LocalDate,selected:LocalDate,onSelect:(LocalDate)->Unit){
-    val days=DailyTools.periodDays(anchor,true);val c=MaterialTheme.colorScheme
+@Composable private fun FocusMonth(s:AppState,days:List<LocalDate>,today:LocalDate,selected:LocalDate,onSelect:(LocalDate)->Unit){
+    val c=MaterialTheme.colorScheme
+    val shape=RoundedCornerShape(if(ThemeCards.base(s.settings.theme)=="paper")4.dp else 16.dp)
     BoxWithConstraints(Modifier.fillMaxWidth()){
         val list=maxWidth<280.dp||LocalDensity.current.fontScale>1.2f
         @Composable fun Day(day:LocalDate,modifier:Modifier){
-            val ms=s.daily[day.toString()]?:0L;val shape=RoundedCornerShape(if(ThemeCards.base(s.settings.theme)=="paper")4.dp else 16.dp)
-            Box(modifier.heightIn(min=42.dp).padding(2.dp).clip(shape).background(c.primary.copy(alpha=(ms/7_200_000f).coerceIn(0f,.22f)))
-                .border(1.dp,if(day==selected)c.primary.copy(alpha=.6f)else Color.Transparent,shape).clickable{onSelect(day)}.testTag("day-$day")
+            val ms=s.daily[day.toString()]?:0L
+            val fill=if(ms>0)Modifier.background(c.primary.copy(alpha=(ms/7_200_000f).coerceIn(0f,.22f)))else Modifier
+            val outline=if(day==selected)Modifier.border(1.dp,c.primary.copy(alpha=.6f),shape)else Modifier
+            Box(modifier.heightIn(min=42.dp).padding(2.dp).clip(shape).then(fill).then(outline).clickable{onSelect(day)}.testTag("day-$day")
                 .semantics{contentDescription="$day，${if(day>today)tr(R.string.ui_16cbfc8b379d, "未到") else durationText(ms)}"}.padding(5.dp),contentAlignment=Alignment.Center){
                 Text(if(list)"${day.monthValue}.${day.dayOfMonth} · ${if(day>today)tr(R.string.ui_16cbfc8b379d, "未到") else DailyTools.compact(ms)}"else day.dayOfMonth.toString(),fontSize=12.sp,color=if(day>today)c.secondary.copy(alpha=.5f)else c.onSurface)
             }
@@ -134,7 +144,7 @@ private val statisticsDateSaver=Saver<LocalDate,Long>(save={it.toEpochDay()},res
         Column{
             if(list)days.forEach{Day(it,Modifier.fillMaxWidth())}
             else{
-                Row{listOf(tr(R.string.ui_51a75f4634df, "一"),tr(R.string.ui_084b42f6e95e, "二"),tr(R.string.ui_a4c3313deb18, "三"),tr(R.string.ui_754a9d5828d5, "四"),tr(R.string.ui_c9b87f516a38, "五"),tr(R.string.ui_de07b5383874, "六"),tr(R.string.ui_85217f7aff77, "日")).forEach{Text(it,Modifier.weight(1f),textAlign=TextAlign.Center,fontSize=11.sp,color=c.secondary)}}
+                Row{DayOfWeek.values().forEach{Text(weekdayLabel(it),Modifier.weight(1f),textAlign=TextAlign.Center,fontSize=11.sp,color=c.secondary)}}
                 val offset=days.first().dayOfWeek.value-1
                 repeat((offset+days.size+6)/7){r->Row{repeat(7){col->val index=r*7+col-offset;if(index in days.indices)Day(days[index],Modifier.weight(1f))else Spacer(Modifier.weight(1f).height(42.dp))}}}
             }

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="catalog_retry">App list could not refresh · Retry</string>
+    <string name="diag_refresh">Refresh status</string>
+    <string name="diag_notifications">Completion notice</string>
+    <string name="diag_allowed">Allowed</string>
+    <string name="diag_disabled">Off</string>
+    <string name="diag_silent">Silent mode · No sound</string>
+    <string name="diag_vibrate_mode">Vibrate mode · No sound</string>
+    <string name="diag_zero_volume">Notification volume is zero</string>
+    <string name="diag_sound_disabled">Channel sound is off</string>
+    <string name="diag_sound_configured">Channel sound is configured</string>
+    <string name="diag_sound">Sound</string>
+    <string name="diag_no_motor">No vibrator reported</string>
+    <string name="diag_vibration_disabled">Channel vibration is off</string>
+    <string name="diag_vibration_configured">Channel vibration is allowed</string>
+    <string name="diag_vibration">Vibration</string>
+    <string name="diag_may_delay">May be delayed</string>
+    <string name="diag_dnd">Do Not Disturb</string>
+    <string name="diag_dnd_active">May suppress sound and vibration</string>
+    <string name="diag_background">Background activity</string>
+    <string name="diag_restricted">Restricted by system</string>
+    <string name="diag_test_requested">Test requested. Check the actual sound and vibration.</string>
+    <string name="diag_help">These are readable system settings, not confirmation that the speaker or vibrator responded. Some phones have separate app-level sound and vibration switches in system notification settings. Silent and vibrate modes do not ring.</string>
+    <string name="diag_hide_details">Hide technical details</string>
+    <string name="diag_details">Technical details</string>
+    <string name="backup_title">Backup and restore</string>
+    <string name="backup_export">Export backup</string>
+    <string name="backup_import">Restore backup</string>
+    <string name="backup_undo">Restore last readable snapshot</string>
+    <string name="backup_busy">Processing…</string>
+    <string name="backup_saved">Backup exported</string>
+    <string name="backup_restored">Restored. You can return to your previous data using the saved snapshot.</string>
+    <string name="backup_restored_damaged">Restored. The previous data was damaged. Its original files were kept for repair. This restore has no undo snapshot.</string>
+    <string name="backup_failed">Operation failed. Current data is unchanged. Check storage space and try again.</string>
+    <string name="backup_export_failed">Export failed. Check the destination and available space, then retry.</string>
+    <string name="backup_invalid">This backup is incomplete, unsupported, or damaged. Current data is unchanged.</string>
+    <string name="backup_active">End the current timer and pause app monitoring before restoring.</string>
+    <string name="backup_preview">Restore preview</string>
+    <string name="backup_date">Created %1$s</string>
+    <string name="backup_counts">%1$d tasks · %2$d recorded days\n%3$d quote edits · %4$d theme cards</string>
+    <string name="backup_replace">This replaces local settings and records and saves a snapshot if the current data can be read. Timers, app monitoring, and the floating task reminder stay off.</string>
+    <string name="backup_confirm">Confirm restore</string>
+    <string name="backup_help">Includes settings, tasks, focus totals, app goals, quote edits, and imported theme cards. No system permissions, notifications, or automatic location history are included. A backup can contain personal text and images; keep it somewhere you trust. Restore replaces local data rather than merging it. Only one previous snapshot is kept for undo; clearing all local data removes it. Exported files are yours to manage.</string>
+</resources>

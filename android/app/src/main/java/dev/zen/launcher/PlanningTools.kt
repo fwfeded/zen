@@ -62,13 +62,16 @@ object PlanningTools {
         val list=PlanList(id,name.trim())
         return base.copy(planLists=if(exists)base.planLists.map{if(it.id==id)list else it}else base.planLists+list)
     }
+    private fun checkNoteCapacity(notes:List<PlanNote>,previous:PlanNote?,next:PlanNote){
+        require(previous!=null||notes.size<MAX_NOTES)
+        require(notes.sumOf{it.body.length.toLong()}-(previous?.body?.length?:0)+next.body.length<=MAX_NOTE_TOTAL)
+    }
     fun saveNote(s:AppState,note:PlanNote):AppState {
         val base=forEdit(s);checkList(base,note.listId)
         require(note.body.length<=MAX_NOTE_LENGTH&&note.updatedAt>=0)
         val old=base.notes.find{it.id==note.id}
         if(old==null&&note.body.isBlank())return base
-        require(old!=null||base.notes.size<MAX_NOTES)
-        require(base.notes.sumOf{it.body.length.toLong()}-(old?.body?.length?:0)+note.body.length<=MAX_NOTE_TOTAL)
+        checkNoteCapacity(base.notes,old,note)
         val task=note.taskId?.let{id->base.todos.find{it.id==id}}
         require(note.taskId==null||task!=null)
         val next=note.copy(listId=if(task!=null)task.listId else note.listId)
@@ -102,6 +105,11 @@ object PlanningTools {
         val base=migrate(s);val n=base.notes.find{it.id==id}?:return base to null
         return base.copy(notes=base.notes.filterNot{it.id==id}) to PlanningRemoval(note=n,index=base.notes.indexOf(n))
     }
+    fun removeNoteDraft(s:AppState,draft:PlanNote,allowNew:Boolean):Pair<AppState,PlanningRemoval?> {
+        if(!allowNew&&readPlanningNote(s.notes,draft.id)==null)return s to null
+        // Validate and incorporate the final keystroke in the same transaction as its removal.
+        return removeNote(saveNote(s,draft),draft.id)
+    }
     fun removeList(s:AppState,id:String):Pair<AppState,PlanningRemoval?> {
         val base=migrate(s);val list=base.planLists.find{it.id==id}?:return base to null
         val undo=PlanningRemoval(list=list,index=base.planLists.indexOf(list),
@@ -115,7 +123,11 @@ object PlanningTools {
         u.task?.let{t->if(base.todos.none{it.id==t.id})base=base.copy(todos=insert(base.todos,u.index,t),
             notes=base.notes.map{if(it.id in u.noteIds&&it.taskId==null&&it.listId==t.listId)it.copy(taskId=t.id)else it},
             focusBookmark=base.focusBookmark?:u.bookmark)}
-        u.note?.let{n->if(base.notes.none{it.id==n.id})base=base.copy(notes=insert(base.notes,u.index,n))}
+        u.note?.let{n->if(base.notes.none{it.id==n.id}){
+            require(n.body.length<=MAX_NOTE_LENGTH&&n.updatedAt>=0)
+            checkNoteCapacity(base.notes,null,n)
+            base=base.copy(notes=insert(base.notes,u.index,n))
+        }}
         u.list?.let{l->if(base.planLists.none{it.id==l.id})base=base.copy(planLists=insert(base.planLists,u.index,l),
             todos=base.todos.map{if(it.id in u.taskIds&&it.listId==null)it.copy(listId=l.id)else it},
             notes=base.notes.map{if(it.id in u.noteIds&&it.listId==null)it.copy(listId=l.id)else it})}

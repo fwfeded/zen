@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -30,6 +31,8 @@ internal val LocalPanelDismissal=staticCompositionLocalOf<PanelDismissal?>{null}
     val focus=LocalFocusManager.current
     val route=a.panel
     val dismissal=remember(a){PanelDismissal{a.panel=""}}
+    // Closing the sheet drops this holder. Going down a level retains only the settings viewport.
+    val settingsViewport=rememberSaveableStateHolder()
     LaunchedEffect(route){focus.clearFocus()}
     BackHandler { a.backFromPanel() }
     Box(Modifier.fillMaxSize().testTag("panel-overlay")) {
@@ -50,7 +53,12 @@ internal val LocalPanelDismissal=staticCompositionLocalOf<PanelDismissal?>{null}
                         Box(Modifier.size(32.dp,4.dp).background(MaterialTheme.colorScheme.outlineVariant,RoundedCornerShape(2.dp)))
                     }
                     Box(Modifier.fillMaxWidth().padding(horizontal=24.dp).padding(bottom=16.dp)) {
-                        CompositionLocalProvider(LocalPanelDismissal provides dismissal){PanelArrival(route,motion,content)}
+                        CompositionLocalProvider(LocalPanelDismissal provides dismissal){
+                            PanelArrival(route,motion){
+                                if(route=="settings")settingsViewport.SaveableStateProvider("settings",content)
+                                else content()
+                            }
+                        }
                     }
                 }
             }

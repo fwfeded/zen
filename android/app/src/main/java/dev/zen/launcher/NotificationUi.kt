@@ -14,11 +14,11 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 
-@Composable fun LazyPanel(title:String,a:MainActivity,pinned:@Composable ColumnScope.()->Unit={},listState:LazyListState=rememberLazyListState(),content:LazyListScope.()->Unit){
+@Composable fun LazyPanel(title:String,a:MainActivity,pinned:@Composable ColumnScope.()->Unit={},listState:LazyListState=rememberLazyListState(),spacing:Dp=8.dp,content:LazyListScope.()->Unit){
     Column(Modifier.fillMaxWidth().heightIn(max=650.dp)) {
         PanelHeader(title,a)
         pinned()
-        LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).testTag("panel-list"),state=listState,verticalArrangement=Arrangement.spacedBy(8.dp)){content()}
+        LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=false).testTag("panel-list"),state=listState,verticalArrangement=Arrangement.spacedBy(spacing)){content()}
     }
 }
 fun MainActivity.notificationAccess(){

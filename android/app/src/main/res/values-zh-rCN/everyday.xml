@@ -1,0 +1,13 @@
+<resources>
+    <string name="settings_group_focus">专注与提醒</string>
+    <string name="settings_group_appearance">外观</string>
+    <string name="settings_group_system">系统与数据</string>
+    <string name="plan_close_search">关闭搜索</string>
+    <string name="stats_week_chart">周柱图</string>
+    <string name="stats_month_chart">月柱图</string>
+    <string name="home_weather_local">当地</string>
+    <string name="home_weather_updated">%1$s · %2$s 更新</string>
+    <string name="weather_observed">数据 %1$s</string>
+    <string name="plan_delete_task">删除任务</string>
+    <string name="plan_delete_question">删除这项任务？</string>
+</resources>

@@ -18,7 +18,7 @@ https://github.com/fwfeded/zen/releases/latest/download/latest.json
 
 | 文件 | 用途 |
 | --- | --- |
-| `zen-39.apk` | 0.6.4（versionCode 39）的安装包 |
+| `zen-42.apk` | 0.6.7（versionCode 42）的安装包 |
 | `latest.json` | 应用读取的版本、下载地址、大小、SHA-256 与更新说明 |
 | `SHA256SUMS.txt` | APK 和版本清单的文件校验值 |
 

@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.*
+import androidx.core.view.doOnPreDraw
 import java.util.UUID
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.*
@@ -22,10 +23,17 @@ class MainActivity:ComponentActivity() {
     var homeAppsExpanded by mutableStateOf(false)
     var apps by mutableStateOf(emptyList<AppEntry>())
     private var panelNavigation by mutableStateOf(PanelNavigation())
+    private var noteSession:PlanningNoteSession?=null
+    internal fun planningNoteSession(notes:List<PlanNote>):PlanningNoteSession =
+        noteSession?.takeIf{it.source===notes}?:PlanningNoteSession(notes).also{noteSession=it}
     val hasParentPanel:Boolean get()=panelNavigation.path.size>1
     var panel:String
         get()=panelNavigation.current
         set(value){
+            if(value=="todo"&&panelNavigation.current!="todo"&&planningTarget==null){
+                val notes=zen().store.state.value.notes
+                if(notes is IndexedStoredNotes)planningNoteSession(notes).requestFirstPage(lifecycleScope,retryFailed=true)
+            }
             panelNavigation=panelNavigation.open(value)
             if(value.isEmpty())selected=null
         }
@@ -68,6 +76,7 @@ class MainActivity:ComponentActivity() {
     var homes by mutableStateOf(emptyList<HomeChoice>())
     private var catalogJob:Job?=null
     private val catalogGate=CatalogRefreshGate()
+    private var firstDrawScheduled=false
     var catalogError by mutableStateOf(false);private set
     private var restoredComponent:String?=null
     fun perform(work:()->Unit,after:()->Unit={})=zen().perform(work,after)
@@ -202,11 +211,29 @@ class MainActivity:ComponentActivity() {
     }
     override fun onResume() {
         super.onResume()
-        refreshApps()
+        if(firstDrawScheduled){
+            refreshApps()
+            appUpdates.resume()
+        }else{
+            val settings=zen().store.state.value.settings
+            // Only a visible dock needs the app catalog during the first layout.
+            if(!settings.collapseHomeApps&&settings.favorites.isNotEmpty())refreshApps()
+            val decor=window.decorView
+            decor.doOnPreDraw{
+                if(!firstDrawScheduled){
+                    firstDrawScheduled=true
+                    decor.post{
+                        if(lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)){
+                            refreshApps()
+                            appUpdates.resume()
+                        }
+                    }
+                }
+            }
+        }
         permissionsVersion++
         weather.resume()
         weatherLocation.refresh()
-        appUpdates.resume()
         if(pendingTodoOverlay&&TodoOverlayService.allowed(this)&&zen().platform.hasNotifications())setTodoOverlay(true)
         else if(zen().store.state.value.settings.todoOverlay&&TodoOverlayService.allowed(this))TodoOverlayService.start(this)
         perform({

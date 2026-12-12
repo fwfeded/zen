@@ -1,0 +1,4 @@
+<resources>
+    <string name="home_weather_current">%1$s, %2$s %3$d°</string>
+    <string name="home_on_break">On break</string>
+</resources>

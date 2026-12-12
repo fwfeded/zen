@@ -32,32 +32,48 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.serialization.json.*
 import java.time.*
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 val ZenSerif=FontFamily(Font(R.font.zen_serif))
+
+/** A published state is immutable. Comparing two publications must not read their note archives. */
+private class HomeSnapshot(val state:AppState) {
+    override fun equals(other:Any?)=other is HomeSnapshot && state===other.state
+    override fun hashCode()=System.identityHashCode(state)
+}
+
+@Composable private fun rememberHomeSnapshot(source:StateFlow<AppState>):State<HomeSnapshot> {
+    val observed=remember(source){mutableStateOf(HomeSnapshot(source.value))}
+    LaunchedEffect(source){
+        // StateFlow also compares consecutive AppStates inside its collector.
+        withContext(Dispatchers.Default){source.collect{observed.value=HomeSnapshot(it)}}
+    }
+    return observed
+}
+
 @Composable fun ZenRoot(a:MainActivity) {
     val backups=a.zen().backups
     val backupLanguage by remember(backups){backups.state.map{it.languageToApply}.distinctUntilChanged()}.collectAsState(null)
     LaunchedEffect(backupLanguage){backupLanguage?.let{tag->UiLanguage.choose(a,tag);backups.languageApplied()}}
-    val stored by a.zen().store.state.collectAsState()
+    val observed=rememberHomeSnapshot(a.zen().store.state)
+    val publication=observed.value
+    val stored=publication.state
     val storeError by a.zen().store.error.collectAsState()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var active by remember { mutableStateOf(false) }
     var sceneInteraction by remember { mutableStateOf<SceneInteraction?>(null) }
     val lifecycle=LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+    LaunchedEffect(lifecycle,observed) { lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
         active=true
         try {
             coroutineScope {
                 launch { while(true){a.weatherLocation.refresh();a.weather.fetch();delay(30_000)} }
                 // Starting/pausing immediately restarts the ticker, even during its minute sleep.
-                a.zen().store.state.map{it.timer.status=="running"}.distinctUntilChanged().collectLatest { running->
+                snapshotFlow{observed.value.state.timer.status=="running"}.collectLatest { running->
                     var lastSettlement=0L
                     while(true){
                         now=System.currentTimeMillis()
@@ -73,8 +89,9 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
         finally { active=false;a.perform({a.zen().platform.settleTimer("activity-leave")}) }
     } }
     val boot=remember(a) { bootId(a) }
-    val s=remember(stored,now) {FocusLedger.advance(stored,android.os.SystemClock.elapsedRealtime(),now,boot,currentZone())}
+    val s=remember(publication,now) {FocusLedger.advance(stored,android.os.SystemClock.elapsedRealtime(),now,boot,currentZone())}
     val quiet=FocusFlow.quiet(s)
+    val showingCompletion=active&&stored.timer.status=="complete"&&!stored.timer.completionAcknowledged
     var expandedHome by rememberSaveable(s.timer.session){mutableStateOf(false)}
     LaunchedEffect(s.timer.status,stored.timer.generation) {
         if(s.timer.status=="complete"&&stored.timer.status=="running")a.perform({a.zen().platform.settleTimer("foreground-deadline")})
@@ -98,7 +115,9 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
         surfaceContainerLowest=p.paper,surfaceContainerLow=lerp(p.paper,p.accent,.03f),
         surfaceContainer=lerp(p.paper,p.accent,.05f),surfaceContainerHigh=lerp(p.paper,p.accent,.08f),surfaceContainerHighest=lerp(p.paper,p.accent,.12f))}
     MaterialTheme(colorScheme=themed) {
-        Box(Modifier.fillMaxSize().pointerInput(s.settings.motion,s.settings.energySaving,a.panel,quiet) {
+        // The completion dialog has its own window. Only that window should expose actions until dismissal.
+        val windowSemantics=if(showingCompletion)Modifier.clearAndSetSemantics {} else Modifier
+        Box(Modifier.fillMaxSize().then(windowSemantics).pointerInput(s.settings.motion,s.settings.energySaving,a.panel,quiet) {
             if(s.settings.motion && !s.settings.energySaving && a.panel.isEmpty()&&!quiet)awaitPointerEventScope {
                 var start:Offset?=null
                 var moved=false
@@ -122,25 +141,31 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
             Landscape(stored,now,active,if(quiet)null else sceneInteraction,visible=!quiet && a.panel.isEmpty())
             Box(if(a.panel.isEmpty())Modifier else Modifier.clearAndSetSemantics {}) {
                 if(quiet&&!expandedHome)QuietFocusHome(a,s,p,dark){expandedHome=true}
-                else Home(a,s,now,dark,p,quiet){expandedHome=false}
+                else Home(a,s,now,dark,homePalette(s.settings.theme,dark,p),quiet){expandedHome=false}
             }
-            PlanningNoteSessionProvider(stored.notes){
-                if(a.panel.isNotEmpty()) ZenPanel(a,s.settings.motion,p.paper){Panels(a,stored,now/60_000*60_000)}
-            }
-            if(active&&stored.timer.status=="complete"&&!stored.timer.completionAcknowledged) {
-                val completedGeneration=stored.timer.generation
-                AlertDialog(onDismissRequest={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)})},
-                    title={Text(if(stored.timer.mode=="focus")tr(R.string.ui_66ee968257ec, "专注完成")else tr(R.string.ui_91dcd1703b98, "休息结束"),fontFamily=ZenSerif)},
-                    text={Column{
-                        Text(if(stored.timer.mode=="focus")tr(R.string.ui_df7640204fd4, "这一段已记入专注统计。歇一会儿吧。")else tr(R.string.ui_6bb239dcfc95, "准备好了，再开始专注。"))
-                        if(stored.timer.mode=="focus"&&stored.timer.todoId!=null&&FocusFlow.rememberedTask(stored)?.id==stored.timer.todoId)
-                            TextButton(onClick={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)},{a.panel="focus-note"})}){Text(tr(R.string.ui_dceac6bbdc4f, "记录下一步（可选）"))}
-                    }},
-                    confirmButton={TextButton(onClick={a.withTimerReadiness{a.perform({a.zen().platform.startAfterCompletion(completedGeneration)})}}){Text(if(stored.timer.mode=="focus")tr(R.string.ui_7d4beb773506, "开始休息")else tr(R.string.ui_033df8fb6e36, "开始专注"))}},
-                    dismissButton={TextButton(onClick={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)})}){Text(tr(R.string.ui_56f252b08c5a, "关闭提醒"))}})
+            PlanningNoteSessionProvider(stored.notes,a){
+                if(a.panel.isNotEmpty()) ZenPanel(a,s.settings.motion,p.paper){
+                    val panelTime=when(a.panel){
+                        "weather","copy-source","quote-library"->now
+                        else->now/60_000*60_000
+                    }
+                    Panels(a,stored,panelTime)
+                }
             }
             val error=a.message.ifEmpty{storeError}
             if(error.isNotEmpty())Snackbar(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),action={TextButton(onClick={a.message="";a.zen().store.error.value=""}){Text(tr(R.string.ui_de32e20193ad, "知道了"))}}){Text(error)}
+        }
+        if(showingCompletion) {
+            val completedGeneration=stored.timer.generation
+            AlertDialog(onDismissRequest={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)})},
+                title={Text(if(stored.timer.mode=="focus")tr(R.string.ui_66ee968257ec, "专注完成")else tr(R.string.ui_91dcd1703b98, "休息结束"),fontFamily=ZenSerif)},
+                text={Column{
+                    Text(if(stored.timer.mode=="focus")tr(R.string.ui_df7640204fd4, "这一段已记入专注统计。歇一会儿吧。")else tr(R.string.ui_6bb239dcfc95, "准备好了，再开始专注。"))
+                    if(stored.timer.mode=="focus"&&stored.timer.todoId!=null&&FocusFlow.rememberedTask(stored)?.id==stored.timer.todoId)
+                        TextButton(onClick={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)},{a.panel="focus-note"})}){Text(tr(R.string.ui_dceac6bbdc4f, "记录下一步（可选）"))}
+                }},
+                confirmButton={TextButton(onClick={a.withTimerReadiness{a.perform({a.zen().platform.startAfterCompletion(completedGeneration)})}}){Text(if(stored.timer.mode=="focus")tr(R.string.ui_7d4beb773506, "开始休息")else tr(R.string.ui_033df8fb6e36, "开始专注"))}},
+                dismissButton={TextButton(onClick={a.perform({a.zen().platform.acknowledgeTimer(completedGeneration)})}){Text(tr(R.string.ui_56f252b08c5a, "关闭提醒"))}})
         }
     }
 }
@@ -161,67 +186,61 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
 }
 @Composable private fun Home(a:MainActivity,s:AppState,now:Long,dark:Boolean,p:Palette,canCollapse:Boolean=false,onCollapse:()->Unit={}) {
     val date=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault());val t=s.timer
-    val progress=if(t.status=="idle")0f else 1f-t.remainingMs.toFloat()/t.durationMs
-    val weather=if(WeatherRules.usable(s.weather,now))WeatherRules.category(s.weather.code,s.weather.wind)else"unknown"
+    val weather=WeatherRules.sceneCategory(s.weather,now)
     val key=quoteScope(s.settings.theme,if(dark)"night" else "day",weather,s.settings.category)
     val rows=rememberLibraryRows(a,s,s.settings.theme,if(dark)"night"else"day",weather,s.settings.category,date.monthValue)
     val pool=rows.map{it.text}
     val copy=pool.getOrNull(ThemeQuotes.index(s.copyIndices[key]?:0,pool.size)).orEmpty()
-    val density=LocalDensity.current
+    val painted=s.settings.theme in paintedThemes
+    val readingPaper=if(painted)p.paper else null
+    val caption=remember(s.weather,weather,WeatherRules.usable(s.weather,now),date.toLocalDate(),date.zone,UiLanguage.locale()){
+        homeWeatherCaption(s.weather,now)
+    }
     var timerBusy by remember { mutableStateOf(false) }
     fun toggle(){if(timerBusy)return;val start={timerBusy=true;a.perform({runCatching{a.zen().platform.toggleTimer()}.onFailure{a.zen().store.error.value=tr(R.string.ui_6b614b4ff406, "计时操作未完成，请重试。")}},{timerBusy=false})};if(t.status=="running")start()else a.withTimerReadiness(start)}
-    BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        // Reserve enough space for the entire focus block before distributing the two weights.
-        // Short screens scroll; buttons must never be measured into a clipped sliver.
-        val bottomGap=if(!s.settings.collapseHomeApps&&s.settings.theme !in paintedThemes)44.dp else 0.dp
-        val dockHeight=homeAppsSlotHeight(s.settings,density.fontScale).dp+if(s.settings.collapseHomeApps)48.dp else 0.dp
-        val height=maxOf(maxHeight.value,if(density.fontScale>1.1f)880f else 740f).dp-dockHeight-bottomGap
-        Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally) {
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),horizontalAlignment=Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max=480.dp).fillMaxWidth().height(height).padding(horizontal=28.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                Row(Modifier.fillMaxWidth().height(64.dp),verticalAlignment=Alignment.CenterVertically) {
-                    if(canCollapse)TextButton(onClick=onCollapse,modifier=Modifier.weight(1f).testTag("collapse-home")){Text(tr(R.string.ui_77b797e7b179, "收起桌面"),fontSize=12.sp,color=p.muted)}
-                    else Text(tr(R.string.ui_c83f7e6e0056, "禅"),fontFamily=ZenSerif,fontSize=24.sp,color=p.muted,modifier=Modifier.weight(1f))
-                    IconButton(onClick={a.panel="todo"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_eab60d7fb33d, "每日待办")}){LineIcon("todo",p.muted,s.settings.theme)}
-                    IconButton(onClick={a.panel="calendar"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_305471d2e26d, "专注统计")}){LineIcon("stats",p.muted,s.settings.theme)}
-                    IconButton(onClick={a.panel="search"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_4c2f7d4f1ced, "查找应用")}){LineIcon("search",p.muted,s.settings.theme)}
-                    IconButton(onClick={a.panel="settings"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_df3d58c7d84b, "设置")}){LineIcon("more",p.muted,s.settings.theme)}
+    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),horizontalAlignment=Alignment.CenterHorizontally) {
+        Row(Modifier.widthIn(max=480.dp).fillMaxWidth().heightIn(min=52.dp).padding(start=24.dp,end=12.dp),
+            verticalAlignment=Alignment.CenterVertically) {
+            if(canCollapse)TextButton(onClick=onCollapse,modifier=Modifier.weight(1f).testTag("collapse-home"),
+                contentPadding=PaddingValues(horizontal=2.dp)){Text(tr(R.string.ui_77b797e7b179,"收起桌面"),fontSize=12.sp,color=p.muted)}
+            else Text(tr(R.string.ui_c83f7e6e0056,"禅"),fontFamily=ZenSerif,fontSize=24.sp,color=p.ink,modifier=Modifier.weight(1f))
+            IconButton(onClick={a.panel="todo"},modifier=Modifier.semantics{contentDescription=tr(R.string.plan_hub,"计划与笔记")}){LineIcon("todo",p.muted,s.settings.theme)}
+            IconButton(onClick={a.panel="calendar"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_305471d2e26d,"专注统计")}){LineIcon("stats",p.muted,s.settings.theme)}
+            IconButton(onClick={a.panel="search"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_4c2f7d4f1ced,"查找应用")}){LineIcon("search",p.muted,s.settings.theme)}
+            IconButton(onClick={a.panel="settings"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_df3d58c7d84b,"设置")}){LineIcon("more",p.muted,s.settings.theme)}
+        }
+        BoxWithConstraints(Modifier.widthIn(max=480.dp).fillMaxWidth().weight(1f)) {
+            val skyHeight=maxHeight*(4f/9f)
+            val focusHeight=maxHeight-skyHeight
+            val margin=maxWidth*.07f
+            val contentWidth=maxWidth-margin*2f
+            // Each region can outgrow its share for large type or long imported text.
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=margin)) {
+                Box(Modifier.fillMaxWidth().heightIn(min=skyHeight),contentAlignment=Alignment.Center) {
+                    HomeTimeWeather(date,caption,ThemeCards.base(s.settings.theme)=="dawn",p,readingPaper,contentWidth){a.panel="weather"}
                 }
-                Box(Modifier.fillMaxWidth().weight(.382f),contentAlignment=Alignment.Center) {
-                    Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                        Text(date.format(DateTimeFormatter.ofPattern("HH:mm")),fontSize=62.sp,fontWeight=FontWeight.ExtraLight,letterSpacing=(-2).sp,color=p.ink,modifier=Modifier.testTag("home-clock"))
-                        Spacer(Modifier.height(8.dp));Text(date.format(DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL).withLocale(UiLanguage.locale())),fontSize=11.sp,color=p.muted)
-                    }
-                }
-                Column(Modifier.fillMaxWidth().weight(.618f),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=if(s.settings.theme in paintedThemes)Arrangement.Top else Arrangement.Center) {
-                    TextButton(onClick={a.panel="weather"},contentPadding=PaddingValues(4.dp)) {
-                        val caption=if(s.weather.city==null)tr(R.string.ui_0e48706073f3, "开启所在地天气") else if(!WeatherRules.usable(s.weather,now))tr(R.string.ui_efda4ae708c1, "%1\$s · 天气待更新", cityDisplayName(s.weather.city)) else
-                            "${cityDisplayName(s.weather.city)} · ${weatherNames[weather]} ${s.weather.temp?.toInt()}°${if(WeatherRules.stale(s.weather,now))tr(R.string.ui_d816dc83a4c4, " · 旧数据") else ""}"
-                        Text(caption,fontSize=11.sp,color=p.muted,textAlign=TextAlign.Center)
-                    }
-                    if(t.taskTitle.isNotBlank()&&t.status!="idle")Text(t.taskTitle,fontFamily=ZenSerif,fontSize=17.sp,lineHeight=26.sp,textAlign=TextAlign.Center,color=p.ink,modifier=Modifier.padding(vertical=8.dp).testTag("focus-task"))
-                    else Box(Modifier.widthIn(max=300.dp).fillMaxWidth().heightIn(min=66.dp).combinedClickable(onClickLabel=tr(R.string.ui_933eeb893dc0, "换一句"),onLongClickLabel=tr(R.string.ui_dc495413b964, "查看文案出处"),onLongClick={a.panel="copy-source"},onClick={
-                        a.editState{it.copy(copyIndices=it.copyIndices+(key to ThemeQuotes.next(it.copyIndices[key]?:0,pool.size)))}})
-                        .padding(vertical=8.dp),contentAlignment=Alignment.Center){Text(copy,fontFamily=ZenSerif,fontSize=15.sp,lineHeight=28.sp,letterSpacing=.8.sp,textAlign=TextAlign.Center,color=p.ink,modifier=Modifier.testTag("home-quote"))}
-                    Spacer(Modifier.height(12.dp))
-                    val seconds=if(t.status=="idle")s.settings.focusDurationSeconds.toLong() else (t.remainingMs+999)/1000
-                    Column(Modifier.fillMaxWidth().testTag("focus-glyph")
-                        .combinedClickable(enabled=!timerBusy,onClick={toggle()},onLongClick={a.panel="timer"},onClickLabel=when(t.status){"running"->tr(R.string.ui_971f2f448772, "暂停计时");"paused"->tr(R.string.ui_c39c7232d41f, "继续计时");else->tr(R.string.ui_ba43dc839bd2, "开始计时")},onLongClickLabel=tr(R.string.ui_364c615ec875, "设置时长"))
-                        .semantics(mergeDescendants=true){contentDescription=tr(R.string.ui_eb4b8424fbfe, "专注计时图形，轻点开始或暂停，长按展开")},horizontalAlignment=Alignment.CenterHorizontally){
-                            TimerGlyph(s.settings.theme,dark,progress,Modifier.fillMaxWidth().height(64.dp))
-                            Text(countdownText(seconds),fontFamily=ZenSerif,fontSize=17.sp,color=p.ink)
-                            Text(when(t.status){"running"->if(t.mode=="focus")tr(R.string.ui_3653f8589001, "专注中 · 点击暂停") else tr(R.string.ui_51d04481821a, "休息中 · 点击暂停");"paused"->tr(R.string.ui_132f4a6e00d8, "已暂停 · 点击继续");"complete"->if(t.mode=="focus")tr(R.string.ui_1495e0fabd4b, "专注完成 · 开始休息") else tr(R.string.ui_622cdfa62da1, "休息结束 · 开始专注");else->tr(R.string.ui_033df8fb6e36, "开始专注")},fontSize=10.sp,color=p.muted,modifier=Modifier.padding(bottom=8.dp))
-                    }
-                    Row(horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
-                        TextButton(onClick={a.panel="timer"}){Text(tr(R.string.ui_657d4c376afd, "调整时长"),fontSize=11.sp,color=p.muted)}
-                        if(t.status!="idle")TextButton(onClick={a.perform({a.zen().platform.endTimer()})}){Text(tr(R.string.ui_c7b24e7997e9, "结束"),fontSize=11.sp,color=p.muted)}
+                Box(Modifier.fillMaxWidth().heightIn(min=focusHeight),contentAlignment=if(painted)Alignment.TopCenter else Alignment.Center) {
+                    Column(Modifier.fillMaxWidth().padding(vertical=8.dp).homeReadingVeil(readingPaper),
+                        horizontalAlignment=Alignment.CenterHorizontally) {
+                        if(t.taskTitle.isNotBlank()&&t.status!="idle"){
+                            Text(t.taskTitle,Modifier.padding(vertical=8.dp).testTag("focus-task"),fontFamily=ZenSerif,
+                                fontSize=17.sp,lineHeight=27.sp,textAlign=TextAlign.Center,color=p.ink)
+                        }else Box(Modifier.widthIn(max=300.dp).fillMaxWidth().heightIn(min=48.dp)
+                            .combinedClickable(onClickLabel=tr(R.string.ui_933eeb893dc0,"换一句"),onLongClickLabel=tr(R.string.ui_dc495413b964,"查看文案出处"),
+                                onLongClick={a.panel="copy-source"},onClick={a.editState{it.copy(copyIndices=it.copyIndices+(key to ThemeQuotes.next(it.copyIndices[key]?:0,pool.size)))}})
+                            .padding(vertical=6.dp),contentAlignment=Alignment.Center){
+                            Text(copy,Modifier.testTag("home-quote"),fontFamily=ZenSerif,fontSize=16.sp,lineHeight=28.sp,
+                                letterSpacing=.5.sp,textAlign=TextAlign.Center,color=p.ink)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        HomeFocusControls(t,s.settings.focusDurationSeconds,s.settings.theme,dark,p,timerBusy,
+                            onToggle={toggle()},openTimer={a.panel="timer"},endTimer={a.perform({a.zen().platform.endTimer()})})
                     }
                 }
             }
         }
         HomeAppDock(a,s,p)
-        Spacer(Modifier.height(bottomGap))
-        }
+        if(!s.settings.collapseHomeApps&&!painted)Spacer(Modifier.height(44.dp))
     }
 }
 
@@ -233,7 +252,7 @@ val ZenSerif=FontFamily(Font(R.font.zen_serif))
         animationSpec=tween(280),label="dock-turn")
     Column(Modifier.widthIn(max=480.dp).fillMaxWidth().padding(horizontal=28.dp),horizontalAlignment=Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().heightIn(min=homeAppsSlotHeight(s.settings,LocalDensity.current.fontScale).dp).testTag("home-apps-slot"),contentAlignment=Alignment.Center) {
-            if(!s.settings.collapseHomeApps||a.homeAppsExpanded)PanelArrival("home-apps",true) {
+            if(!s.settings.collapseHomeApps||a.homeAppsExpanded)PanelArrival("home-apps",s.settings.collapseHomeApps) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
                     if(s.settings.favorites.isEmpty())TextButton(onClick={a.panel="favorites"}){Text(tr(R.string.ui_a95011c4231d,"＋ 添加首页应用"),fontSize=13.sp,color=p.muted)}
                     else s.settings.favorites.forEach{pkg->val entry=a.apps.find{it.pkg==pkg}
@@ -269,6 +288,11 @@ internal fun homeAppsSlotHeight(settings:Settings,fontScale:Float=1f)=homeIconSi
     }
     when(kind){
         "search"->{drawCircle(color,6.2f*unit,Offset(10.3f*unit,10.3f*unit),style=Stroke(stroke));line(15f,15f,20f,20f)}
+        "floating-task"->{
+            path("M6 8V6Q6 3.5 8.5 3.5H15.5Q18 3.5 18 6V8M6 16V18Q6 20.5 8.5 20.5H15.5Q18 20.5 18 18V16",.65f)
+            path("M6 8H18Q21 8 21 11V13Q21 16 18 16H6Q3 16 3 13V11Q3 8 6 8ZM6.5 12L8 13.5L10.5 10.5M13 12H17")
+        }
+        "trash"->path("M4 6h16M9 6V4Q9 3 10 3H14Q15 3 15 4V6M6 6l1 13q.1 2 2 2h6q1.9 0 2 -2L18 6M10 10v7M14 10v7")
         "todo","notice"->{
             drawRoundRect(color,Offset(5*unit,3.5f*unit),androidx.compose.ui.geometry.Size(14*unit,17*unit),androidx.compose.ui.geometry.CornerRadius(radius),style=Stroke(stroke))
             path("M8 9l1.4 1.4L12 7.8M14 9h2M8 15h8")

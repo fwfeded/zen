@@ -43,12 +43,17 @@ import java.time.format.DateTimeFormatter
     fun stamp(time:Long)=Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M/d HH:mm"))
     PanelColumn(tr(R.string.ui_4d947325473f, "天气"),a){
         Text(cityDisplayName(s.weather.city),style=MaterialTheme.typography.titleMedium)
-        if(automatic&&s.weather.city?.name in listOf("当前位置","城市待识别"))Text(tr(R.string.ui_ef8c3fed4113, "天气按定位更新；城市名称暂未识别，会自动重试。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
+        if(automatic&&s.weather.city?.hasDisplayName()==false)Text(tr(R.string.ui_ef8c3fed4113, "天气按定位更新；城市名称暂未识别，会自动重试。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         if(WeatherRules.usable(s.weather,now)){
             Text("${weatherNames[WeatherRules.category(s.weather.code,s.weather.wind)]} · ${s.weather.temp?.toInt()}°",fontSize=24.sp)
             if(WeatherRules.stale(s.weather,now))Text(tr(R.string.ui_7231f31eab97, "数据较旧"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         }else Text(if(locating)tr(R.string.ui_7685bfc807b0, "正在获取大致位置…")else if(refreshing)tr(R.string.ui_a72a005bae66, "正在获取天气…")else tr(R.string.ui_c508266c8711, "天气尚未更新"),fontSize=14.sp)
-        if(s.weather.dataAt>0)Text(tr(R.string.ui_e68eeb97e097, "数据 %1\$s · 获取 %2\$s", stamp(s.weather.dataAt), stamp(s.weather.fetchedAt)),fontSize=11.sp,color=MaterialTheme.colorScheme.secondary)
+        if(s.weather.dataAt>0){
+            val observed=stamp(s.weather.dataAt)
+            val timing=if(s.weather.fetchedAt>0)tr(R.string.ui_e68eeb97e097,"数据 %1\$s · 获取 %2\$s",observed,stamp(s.weather.fetchedAt))
+                else tr(R.string.weather_observed,"数据 %1\$s",observed)
+            Text(timing,fontSize=11.sp,color=MaterialTheme.colorScheme.secondary)
+        }
         if(automatic&&locationStatus.isNotBlank()&&!locating)Text(locationStatus,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         if(s.weather.error.isNotBlank())Text(s.weather.error,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         when {

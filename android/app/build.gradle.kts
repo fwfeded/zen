@@ -11,8 +11,8 @@ android {
         applicationId = "dev.zen.launcher"
         minSdk = 29
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.6.4"
+        versionCode = 42
+        versionName = "0.6.7"
         val updateUrl = providers.gradleProperty("zenUpdateManifestUrl").orElse("").get()
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"" + updateUrl.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

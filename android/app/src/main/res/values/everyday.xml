@@ -1,0 +1,13 @@
+<resources>
+    <string name="settings_group_focus">Focus &amp; alerts</string>
+    <string name="settings_group_appearance">Appearance</string>
+    <string name="settings_group_system">System &amp; data</string>
+    <string name="plan_close_search">Close search</string>
+    <string name="stats_week_chart">Week</string>
+    <string name="stats_month_chart">Month</string>
+    <string name="home_weather_local">Local</string>
+    <string name="home_weather_updated">%1$s · Updated %2$s</string>
+    <string name="weather_observed">Observed at %1$s</string>
+    <string name="plan_delete_task">Delete task</string>
+    <string name="plan_delete_question">Delete this task?</string>
+</resources>

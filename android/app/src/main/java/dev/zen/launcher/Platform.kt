@@ -46,18 +46,21 @@ class Platform(private val context: Context, private val store: StateStore) {
     }
     internal fun goalChannelVibrates() = notifications.getNotificationChannel(GOAL_CHANNEL)?.shouldVibrate() == true
     fun hasExact() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
-    fun timerChannelId(): String {
-        fun snapshot(id:String)=notifications.getNotificationChannel(id)?.let {
+    fun timerChannelId(): String = timerChannelId(notifications::getNotificationChannel)
+    private fun timerChannelId(channel:(String)->NotificationChannel?):String {
+        fun snapshot(id:String)=channel(id)?.let {
             TimerChannelSnapshot(it.importance,it.sound?.toString(),it.shouldVibrate(),it.vibrationPattern?.toList(),
                 it.hasUserSetImportance(),Build.VERSION.SDK_INT>=30,Build.VERSION.SDK_INT>=30&&it.hasUserSetSound())
         }
         // A migrated channel is authoritative thereafter, including any later user changes.
-        if(notifications.getNotificationChannel(TIMER_CHANNEL)!=null)return TIMER_CHANNEL
+        if(channel(TIMER_CHANNEL)!=null)return TIMER_CHANNEL
         return TimerChannelPolicy.select(snapshot(TimerChannelPolicy.LEGACY),snapshot(TimerChannelPolicy.SILENT))
     }
-    fun hasTimerNotifications():Boolean {
-        val channel=notifications.getNotificationChannel(timerChannelId())?:return false
-        return timerEnabled(hasNotifications(),channel)
+    fun hasTimerNotifications() = enabledTimerChannelId() != null
+    private fun enabledTimerChannelId(): String? {
+        val id = timerChannelId()
+        val channel = notifications.getNotificationChannel(id) ?: return null
+        return id.takeIf { timerEnabled(hasNotifications(), channel) }
     }
     private fun timerEnabled(allowed:Boolean,channel:NotificationChannel?) =
         allowed && channel!=null && channel.importance!=NotificationManager.IMPORTANCE_NONE && !groupBlocked(channel)
@@ -74,19 +77,25 @@ class Platform(private val context: Context, private val store: StateStore) {
         return TimerAccess(allowed,enabled,hasExact(),status)
     }
     fun createChannels() {
-        notifications.createNotificationChannel(NotificationChannel("monitor", tr(R.string.ui_5cb8c40e95fc, "应用目标监测"), NotificationManager.IMPORTANCE_LOW).apply { setSound(null,null); setShowBadge(false) })
-        notifications.createNotificationChannel(NotificationChannel(GOAL_CHANNEL,tr(R.string.ui_916762880a4b, "目标提醒"),NotificationManager.IMPORTANCE_DEFAULT).apply {
-            setSound(null,null); enableVibration(store.state.value.settings.vibration); setShowBadge(false); lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        })
+        val existing=notifications.notificationChannels.associateBy{it.id}
+        val channels=mutableListOf(
+            NotificationChannel("monitor",tr(R.string.ui_5cb8c40e95fc,"应用目标监测"),NotificationManager.IMPORTANCE_LOW).apply {
+                setSound(null,null);setShowBadge(false)
+            },
+            NotificationChannel(GOAL_CHANNEL,tr(R.string.ui_916762880a4b,"目标提醒"),NotificationManager.IMPORTANCE_DEFAULT).apply {
+                setSound(null,null);enableVibration(store.state.value.settings.vibration);setShowBadge(false)
+                lockscreenVisibility=Notification.VISIBILITY_PRIVATE
+            })
         // Preserve user-customized channels; upgrade only our old silent defaults.
-        if(timerChannelId()==TIMER_CHANNEL)notifications.createNotificationChannel(NotificationChannel(TIMER_CHANNEL,tr(R.string.ui_7313ff343cec, "专注计时到点"),NotificationManager.IMPORTANCE_HIGH).apply {
+        if(timerChannelId(existing::get)==TIMER_CHANNEL)channels+=NotificationChannel(TIMER_CHANNEL,tr(R.string.ui_7313ff343cec, "专注计时到点"),NotificationManager.IMPORTANCE_HIGH).apply {
             description=tr(R.string.ui_3c9f155f5d3b, "专注与休息结束时提示；声音和振动可在系统中调整")
             setSound(AndroidSettings.System.DEFAULT_NOTIFICATION_URI,android.media.AudioAttributes.Builder()
                 .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION_EVENT)
                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
             enableVibration(true);vibrationPattern=TimerChannelPolicy.pattern.toLongArray()
             setShowBadge(false);lockscreenVisibility=Notification.VISIBILITY_PRIVATE
-        })
+        }
+        notifications.createNotificationChannels(channels)
     }
     fun activityIntent(goal: String? = null): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -140,13 +149,17 @@ class Platform(private val context: Context, private val store: StateStore) {
     }
     /** Uses the real completion channel without starting a timer or changing focus records. */
     fun testTimerAlert() {
-        if(!hasTimerNotifications()){TimerDiagnostics.record(context,"test-blocked","notifications disabled");return}
-        TimerDiagnostics.record(context,"test-request",timerChannelId(),source="test-button",captureEnvironment=true)
+        val channel = enabledTimerChannelId()
+        if (channel == null) {
+            TimerDiagnostics.record(context,"test-blocked","notifications disabled")
+            return
+        }
         TimerRepeater.stop(id=103,remove=true)
         notifications.cancel(103)
-        postTimerAlert(103,base(timerChannelId(),tr(R.string.timer_test_title,"计时提醒测试"),
+        postTimerAlert(103,base(channel,tr(R.string.timer_test_title,"计时提醒测试"),
             tr(R.string.timer_test_body,"这与计时结束使用相同的声音和振动设置。"))
             .setCategory(Notification.CATEGORY_REMINDER).setAutoCancel(true).setTimeoutAfter(8000).build())
+        TimerDiagnostics.record(context,"test-request",channel,source="test-button",captureEnvironment=true)
     }
     private fun postTimerAlert(id:Int,notification:Notification){
         if(!TimerRepeater.start(context,id,notification,store.state.value.settings.timerRepeatSeconds))
@@ -155,16 +168,26 @@ class Platform(private val context: Context, private val store: StateStore) {
     @Synchronized fun settleTimer(source:String="direct") {
         store.update { FocusLedger.advance(it,SystemClock.elapsedRealtime(),System.currentTimeMillis(),bootId(context),currentZone()) }
         val t = store.state.value.timer
-        if(t.status=="complete"&&!t.completionNotified&&!t.completionAcknowledged&&!hasTimerNotifications())
+        if (t.status != "complete" || t.completionNotified || t.completionAcknowledged) return
+        val channel = enabledTimerChannelId()
+        if (channel == null) {
             TimerDiagnostics.record(context,"completion-blocked","notifications disabled",source,t.generation,
                 SystemClock.elapsedRealtime()-t.deadlineMs,captureEnvironment=true)
-        if (t.status == "complete" && !t.completionNotified && !t.completionAcknowledged && hasTimerNotifications()) {
-            postTimerAlert(102,base(timerChannelId(),if(t.mode=="focus") tr(R.string.ui_66ee968257ec, "专注完成") else tr(R.string.ui_91dcd1703b98, "休息结束"),if(t.mode=="focus") tr(R.string.ui_a6043c8cc374, "这一段已记入专注统计，准备好后开始休息。") else tr(R.string.ui_cb4e5e1a7912, "准备好后，再开始专注。"))
-                .setCategory(Notification.CATEGORY_REMINDER).setOnlyAlertOnce(true).setAutoCancel(true).build())
-            TimerDiagnostics.record(context,"completion-posted",timerChannelId(),source,t.generation,
-                SystemClock.elapsedRealtime()-t.deadlineMs,captureEnvironment=true)
-            store.update { if(it.timer.generation==t.generation) it.copy(timer=it.timer.copy(completionNotified=true)) else it }
+            return
         }
+        val focus = t.mode == "focus"
+        val title = if (focus) tr(R.string.ui_66ee968257ec, "专注完成") else tr(R.string.ui_91dcd1703b98, "休息结束")
+        val body = if (focus) tr(R.string.ui_a6043c8cc374, "这一段已记入专注统计，准备好后开始休息。")
+            else tr(R.string.ui_cb4e5e1a7912, "准备好后，再开始专注。")
+        postTimerAlert(102,base(channel,title,body)
+            .setCategory(Notification.CATEGORY_REMINDER).setOnlyAlertOnce(true).setAutoCancel(true).build())
+        val lateBy = SystemClock.elapsedRealtime() - t.deadlineMs
+        // Record delivery before the diagnostic snapshot calls device services. A slow read
+        // must not leave an already posted reminder eligible for replay on the next startup.
+        store.update {
+            if (it.timer.generation == t.generation) it.copy(timer=it.timer.copy(completionNotified=true)) else it
+        }
+        TimerDiagnostics.record(context,"completion-posted",channel,source,t.generation,lateBy,captureEnvironment=true)
     }
     @Synchronized fun acknowledgeTimer(generation:String) {
         val timer=store.state.value.timer

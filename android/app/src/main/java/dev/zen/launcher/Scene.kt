@@ -42,6 +42,14 @@ fun isNight(s:AppState,now:Long):Boolean {
     return Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).hour !in 6..17
 }
 data class Palette(val ink:Color,val muted:Color,val sky:Color,val ground:Color,val paper:Color,val accent:Color)
+private val sceneHues=mapOf("water" to 194f,"forest" to 100f,"dawn" to 29f,"dusk" to 272f,"paper" to 48f,"night" to 214f)
+
+internal fun homePalette(theme:String,dark:Boolean,base:Palette):Palette {
+    val hue=sceneHues[theme] ?: return base
+    return base.copy(ink=Color.hsl(hue,.24f,if(dark).92f else .19f),
+        muted=Color.hsl(hue,.20f,if(dark).82f else .26f))
+}
+
 fun palette(theme:String,dark:Boolean):Palette {
     ThemeCards.colors(theme,dark)?.let{return it}
     if(theme in paintedThemes || theme in setOf("cloud","river")) {
@@ -50,7 +58,7 @@ fun palette(theme:String,dark:Boolean):Palette {
         return Palette(ink,muted,if(dark)Color(0xff182d34) else Color(0xfff5f3e9),
             if(dark)Color(0xff14272c) else Color(0xffd8e0ce),if(dark)Color(0xff20353b) else Color(0xfff7f5ed),muted)
     }
-    val hue=mapOf("water" to 194f,"forest" to 100f,"dawn" to 29f,"dusk" to 272f,"paper" to 48f,"night" to 214f)[theme] ?: 194f
+    val hue=sceneHues[theme] ?: 194f
     fun c(s:Float,l:Float)=Color.hsl(hue,s,l)
     return Palette(c(.20f,if(dark).87f else .26f),c(.14f,if(dark).70f else .40f),
         c(if(theme=="paper").09f else .25f,if(dark).15f else .97f),c(.25f,if(dark).09f else .88f),c(.20f,if(dark).18f else .97f),c(.26f,if(dark).74f else .38f))
@@ -60,14 +68,15 @@ fun palette(theme:String,dark:Boolean):Palette {
 object SceneArt {
     private data class Style(val fill:Int?=android.graphics.Color.BLACK,val stroke:Int?=null,val alpha:Float=1f,val width:Float=1f)
     private val cache=android.util.LruCache<String,Picture>(24)
-    @Synchronized fun picture(context:Context,file:String,ink:Color,width:Int=480,height:Int=900):Picture {
-        val key="$file/${ink.toArgb()}"
+    @Synchronized fun picture(context:Context,file:String,ink:Color,width:Int=480,height:Int=900,compactMotif:Boolean=false):Picture {
+        val key="$file/${ink.toArgb()}/$width/$height/$compactMotif"
         cache.get(key)?.let { return it }
         val xml=if(file.startsWith("motif:")) {
             val json=Json.parseToJsonElement(context.assets.open("motifs.json").bufferedReader().use { it.readText() }).jsonObject
             json[file.removePrefix("motif:")]!!.jsonPrimitive.content
         } else context.assets.open(file).bufferedReader().use { it.readText() }
         val picture=Picture(); val canvas=picture.beginRecording(width,height)
+        if(compactMotif)canvas.translate(width/2f-160f,-8f)
         val parser=Xml.newPullParser(); parser.setInput(xml.reader())
         val styles=ArrayDeque<Style>(); styles.addLast(Style())
         fun color(value:String?,inherited:Int?):Int? = when(value) {
@@ -99,7 +108,8 @@ object SceneArt {
                     fun paint(c:Int,stroke:Boolean)=Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color=c;alpha=(android.graphics.Color.alpha(c)*style.alpha).toInt().coerceIn(0,255)
                         this.style=if(stroke)Paint.Style.STROKE else Paint.Style.FILL
-                        strokeWidth=style.width;strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
+                        strokeWidth=if(compactMotif)style.width.coerceAtLeast(1.65f) else style.width
+                        strokeCap=Paint.Cap.ROUND;strokeJoin=Paint.Join.ROUND
                     }
                     style.fill?.let { canvas.drawPath(path,paint(it,false)) }
                     style.stroke?.let { canvas.drawPath(path,paint(it,true)) }
@@ -112,12 +122,12 @@ object SceneArt {
 }
 
 /** Asset parsing and path recording must not block taps or sheet transitions. */
-@Composable private fun rememberScenePicture(file:String,ink:Color,width:Int=480,height:Int=900):Picture? {
+@Composable private fun rememberScenePicture(file:String,ink:Color,width:Int=480,height:Int=900,compactMotif:Boolean=false):Picture? {
     val context=LocalContext.current.applicationContext
     // A new key gets its own null state: never flash the previous theme's artwork.
-    return key(file,ink,width,height) {
+    return key(file,ink,width,height,compactMotif) {
         val picture by produceState<Picture?>(null) {
-            value=withContext(Dispatchers.Default){SceneArt.picture(context,file,ink,width,height)}
+            value=withContext(Dispatchers.Default){SceneArt.picture(context,file,ink,width,height,compactMotif)}
         }
         picture
     }
@@ -134,8 +144,12 @@ private data class SceneBackdrop(val theme:String,val dark:Boolean,val weather:S
             val card=ThemeCards.find(theme)
             if(card!=null) SceneBackdrop(theme,dark,weather,colors,painting=runCatching{ThemeCards.bitmap(card,dark,weather)}.getOrNull(),
                 clouds=if(dark)runCatching{ThemeCards.overlay(card)}.getOrNull() else null)
-            else SceneBackdrop(theme,dark,weather,colors,
-                picture=SceneArt.picture(context,"scenes/${ThemeCards.base(theme)}-${if(dark)"night" else "day"}-$weather.svg",colors.ink))
+            else {
+                // Legacy painted IDs still have palettes and motifs, but only the six built-ins ship SVG backgrounds.
+                val background=theme.takeIf{it in ThemeCardFormat.builtins} ?: "water"
+                SceneBackdrop(theme,dark,weather,colors,
+                    picture=SceneArt.picture(context,"scenes/$background-${if(dark)"night" else "day"}-$weather.svg",colors.ink))
+            }
         }
     }
     return backdrop
@@ -143,27 +157,28 @@ private data class SceneBackdrop(val theme:String,val dark:Boolean,val weather:S
 
 @Composable fun Landscape(s:AppState,now:Long,active:Boolean,interaction:SceneInteraction?=null,visible:Boolean=true) {
     val dark=isNight(s,now);val p=palette(s.settings.theme,dark)
-    val weather=if(WeatherRules.usable(s.weather,now))WeatherRules.category(s.weather.code,s.weather.wind) else "unknown"
+    val weather=WeatherRules.sceneCategory(s.weather,now)
     val context=LocalContext.current
     val backdrop=rememberBackdrop(s.settings.theme,dark,weather)
     val power=remember(context){context.getSystemService(android.os.PowerManager::class.java)}
     var systemSaving by remember { mutableStateOf(false) }
     var animatorsEnabled by remember { mutableStateOf(false) }
     // System preferences can change behind a panel. Observe once per foreground session.
-    DisposableEffect(context,active) {
+    val observeMotion=active&&s.settings.motion&&!s.settings.energySaving
+    DisposableEffect(context,observeMotion) {
         val receiver=object:android.content.BroadcastReceiver(){
             override fun onReceive(c:Context,i:android.content.Intent){systemSaving=power.isPowerSaveMode}
         }
         val observer=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())){
             override fun onChange(selfChange:Boolean){animatorsEnabled=android.animation.ValueAnimator.areAnimatorsEnabled()}
         }
-        if(active)PerformanceTrace.measure("scene.observe"){
+        if(observeMotion)PerformanceTrace.measure("scene.observe"){
             androidx.core.content.ContextCompat.registerReceiver(context,receiver,
                 android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),androidx.core.content.ContextCompat.RECEIVER_EXPORTED)
             context.contentResolver.registerContentObserver(android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE),false,observer)
             systemSaving=power.isPowerSaveMode;animatorsEnabled=android.animation.ValueAnimator.areAnimatorsEnabled()
         }
-        onDispose{if(active){context.unregisterReceiver(receiver);context.contentResolver.unregisterContentObserver(observer)}}
+        onDispose{if(observeMotion){context.unregisterReceiver(receiver);context.contentResolver.unregisterContentObserver(observer)}}
     }
     val card=ThemeCards.find(s.settings.theme)?.card
     val moving=card?.effect!="none" && card?.strength!=0f && SceneMotion.isEnabled(active&&visible,s.settings.motion,EnergyPolicy.saving(s.settings.energySaving,systemSaving),animatorsEnabled)
@@ -175,31 +190,49 @@ private data class SceneBackdrop(val theme:String,val dark:Boolean,val weather:S
             delay(33)
         }
     }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.sky,p.ground)))) {
-      Crossfade(targetState=backdrop,animationSpec=tween(if(s.settings.motion)240 else 0),label="scene-change") { scene ->
-       if(scene!=null) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(scene.palette.sky,scene.palette.ground)))) {
-      // Separate display lists: animation invalidates only the lightweight foreground.
-      Canvas(Modifier.fillMaxSize().graphicsLayer().testTag("backdrop-${scene.theme}-${scene.dark}")) {
-        if(scene.painting!=null) drawPainting(scene.painting,scene.theme,scene.dark,scene.weather,ThemeCards.find(scene.theme)?.card?.veil=="reading",ThemeCards.find(scene.theme)?.card?.veil=="ink")
-        else {
-            drawIntoCanvas { c->val native=c.nativeCanvas;native.save();val scale=max(size.width/480,size.height/900);native.translate((size.width-480*scale)/2,(size.height-900*scale)/2);native.scale(scale,scale);scene.picture?.let{native.drawPicture(it)};native.restore() }
-            drawRect(Brush.radialGradient(listOf(scene.palette.sky.copy(alpha=.15f),Color.Transparent),center=Offset(size.width/2,size.height*.40f),radius=size.width*.7f))
-        }
-      }
-      Canvas(Modifier.fillMaxSize().graphicsLayer().testTag(if(moving)"scene-motion-on" else "scene-motion-off")) {
-        if(scene.clouds!=null && scene.painting!=null) drawMoonClouds(scene.clouds,scene.painting,clock.seconds.toFloat())
-        if (moving) {
-            val touchAge=interaction?.let { ((clock.lastNanos ?: it.createdAtNanos)-it.createdAtNanos)/1_000_000_000f }
-                ?: Float.POSITIVE_INFINITY
-            val effect=ThemeCards.find(scene.theme)?.card
-            SceneMotion.frame(effect?.effect?:scene.theme,scene.dark,scene.weather,clock.seconds.toFloat()*(effect?.speed?:1f),interaction,touchAge).forEach { mark ->
-                drawSceneMark(mark.copy(alpha=mark.alpha*(effect?.strength?:1f)),scene.palette)
+    val paintScene:@Composable (SceneBackdrop)->Unit={scene->
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(scene.palette.sky,scene.palette.ground)))) {
+            // Separate display lists: animation invalidates only the lightweight foreground.
+            Canvas(Modifier.fillMaxSize().graphicsLayer().testTag("backdrop-${scene.theme}-${scene.dark}")) {
+                val cardStyle=ThemeCards.find(scene.theme)?.card?.veil
+                if(scene.painting!=null)drawPainting(scene.painting,scene.theme,scene.dark,scene.weather,cardStyle=="reading",cardStyle=="ink")
+                else {
+                    drawIntoCanvas { canvas ->
+                        val native=canvas.nativeCanvas
+                        val scale=max(size.width/480,size.height/900)
+                        native.save()
+                        native.translate((size.width-480*scale)/2,(size.height-900*scale)/2)
+                        native.scale(scale,scale)
+                        scene.picture?.let(native::drawPicture)
+                        native.restore()
+                    }
+                    drawRect(Brush.radialGradient(listOf(scene.palette.sky.copy(alpha=.15f),Color.Transparent),
+                        center=Offset(size.width/2,size.height*.40f),radius=size.width*.7f))
+                }
+            }
+            Canvas(Modifier.fillMaxSize().graphicsLayer().testTag(if(moving)"scene-motion-on" else "scene-motion-off")) {
+                if(scene.clouds!=null&&scene.painting!=null)drawMoonClouds(scene.clouds,scene.painting,clock.seconds.toFloat())
+                if(moving){
+                    val touchAge=interaction?.let { ((clock.lastNanos ?: it.createdAtNanos)-it.createdAtNanos)/1_000_000_000f }
+                        ?:Float.POSITIVE_INFINITY
+                    val effect=ThemeCards.find(scene.theme)?.card
+                    SceneMotion.frame(effect?.effect?:scene.theme,scene.dark,scene.weather,
+                        clock.seconds.toFloat()*(effect?.speed?:1f),interaction,touchAge).forEach { mark ->
+                        drawSceneMark(mark.copy(alpha=mark.alpha*(effect?.strength?:1f)),scene.palette)
+                    }
+                }
             }
         }
-      }
-       }
-      }
     }
+    val sky=Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.sky,p.ground)))
+    if(s.settings.motion){
+        Box(sky){
+            Crossfade(targetState=backdrop,animationSpec=tween(240),label="scene-change"){scene->
+                if(scene!=null)paintScene(scene)
+            }
+        }
+    }else if(backdrop!=null)paintScene(backdrop)
+    else Box(sky)
 }
 
 /** Drawing consumes the tested frame geometry; no second, untested set of animation formulas. */
@@ -273,8 +306,28 @@ private fun DrawScope.drawSceneMark(mark:SceneMark,p:Palette) {
         }
     }
 }
+/** The home action shares the scene symbol with the full progress glyph in quiet focus. */
+@Composable internal fun HomeTimerMotif(theme:String,dark:Boolean,ink:Color,modifier:Modifier) {
+    val glyph=ThemeCards.glyph(theme)
+    val width=if(glyph=="cloud")44 else 36
+    val picture=rememberScenePicture("motif:$glyph/${if(dark)"night" else "day"}",ink,width,42,compactMotif=true)
+    Canvas(modifier) {
+        if(picture==null)return@Canvas
+        val scale=min(size.width/width,size.height/42f)
+        drawIntoCanvas { canvas ->
+            val native=canvas.nativeCanvas
+            native.save()
+            native.translate((size.width-width*scale)/2,(size.height-42*scale)/2)
+            native.scale(scale,scale)
+            native.clipRect(0f,0f,width.toFloat(),42f)
+            native.drawPicture(picture)
+            native.restore()
+        }
+    }
+}
+
 @Composable fun TimerGlyph(theme:String,dark:Boolean,progress:Float,modifier:Modifier=Modifier) {
-    val context=LocalContext.current;val ink=palette(theme,dark).ink
+    val ink=palette(theme,dark).ink
     val picture=rememberScenePicture("motif:${ThemeCards.glyph(theme)}/${if(dark)"night" else "day"}",ink,320,64)
     val measures=remember { listOf("M130 36Q72 31 18 36","M190 36Q248 31 302 36").map { android.graphics.PathMeasure(PathParser().parsePathString(it).toPath().asAndroidPath(),false) } }
     val paint=remember(ink) { Paint(Paint.ANTI_ALIAS_FLAG).apply { color=ink.toArgb();alpha=200;style=Paint.Style.STROKE;strokeWidth=1.1f;strokeCap=Paint.Cap.ROUND } }

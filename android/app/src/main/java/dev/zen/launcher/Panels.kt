@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -16,10 +17,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.platform.testTag
 
-@Composable fun PanelHeader(title:String,a:MainActivity,onBack:(()->Unit)?=null){
+@Composable fun PanelHeader(title:String,a:MainActivity,onBack:(()->Unit)?=null,help:String?=null){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
         if(a.hasParentPanel||onBack!=null)IconButton(onClick={if(onBack!=null)onBack()else a.backFromPanel()},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_b6050ccef309, "返回上一页")}){LineIcon("back",MaterialTheme.colorScheme.secondary)}
         Text(title,fontFamily=ZenSerif,fontSize=22.sp,modifier=Modifier.weight(1f))
+        if(help!=null)HelpButton(title,help)
         TextButton(onClick={a.panel=""}){Text(tr(R.string.ui_3fd47edce45b, "关闭"))}
     }
 }
@@ -40,7 +42,14 @@ import androidx.compose.ui.platform.testTag
 @Composable fun ChoiceRow(values:List<Pair<String,String>>,current:String,onChoose:(String)->Unit){
     FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){values.forEach{(key,label)->FilterChip(selected=current==key,onClick={onChoose(key)},label={Text(label)})}}
 }
-@Composable fun ToggleRow(label:String,checked:Boolean,help:String="",onChange:(Boolean)->Unit){Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.weight(1f));if(help.isNotEmpty())HelpButton(label,help);Switch(checked,onCheckedChange=onChange)}}
+@Composable fun ToggleRow(label:String,checked:Boolean,help:String="",onChange:(Boolean)->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=56.dp)
+        .toggleable(checked,role=Role.Switch,onValueChange=onChange),verticalAlignment=Alignment.CenterVertically){
+        Text(label,Modifier.weight(1f))
+        if(help.isNotEmpty())HelpButton(label,help)
+        Switch(checked,onCheckedChange=null)
+    }
+}
 
 /** Explanations are available on demand; status, errors and destructive confirmations stay visible. */
 @Composable fun HelpButton(title:String,text:String,compact:Boolean=true){
@@ -54,28 +63,7 @@ import androidx.compose.ui.platform.testTag
     fun settings(change:(Settings)->Settings){a.editState{it.copy(settings=change(it.settings))}}
     when(a.panel){
         "search"->SearchPanel(a)
-        "settings"->LazyPanel(tr(R.string.ui_df3d58c7d84b, "设置"),a){
-            item { PanelLink(tr(R.string.ui_b5d4ccb3e850, "桌面与退出")){a.showHomeRecovery()} }
-            item { PanelLink(tr(R.string.ui_8ff968dd2fd6, "重点通知")){a.panel="notifications"} }
-            item { PanelLink(tr(R.string.ui_02f0668b446f, "首页应用")){a.panel="favorites"} }
-            item { PanelLink(tr(R.string.ui_1832287c33c0, "应用提醒")){a.panel="reminder-settings"} }
-            item { HorizontalDivider() }
-            item { PanelLink(tr(R.string.ui_9a86da03a656, "专注计时"),tr(R.string.ui_b0689bd31d09, "%1\$s 专注 / %2\$s 休息", durationSecondsText(s.settings.focusDurationSeconds), durationSecondsText(s.settings.restDurationSeconds))){a.panel="timer"} }
-            item { PanelLink(tr(R.string.ui_305471d2e26d, "专注统计")){a.panel="calendar"} }
-            item { PanelLink(tr(R.string.ui_788db1cfec2a, "主题"),themes[s.settings.theme]?:""){a.panel="themes"} }
-            item { PanelLink(tr(R.string.ui_4d947325473f, "天气"),if(s.weather.city==null)""else cityDisplayName(s.weather.city)){a.panel="weather"} }
-            item { PanelLink(tr(R.string.ui_b0d7729ed342, "文案设置")){a.panel="preferences"} }
-            item { PanelLink(tr(R.string.ui_127527c89c51, "语言 / Language"),UiLanguage.selectionLabel(a)){a.panel="language"} }
-            item { ToggleRow(tr(R.string.energy_saving,"省电模式"),s.settings.energySaving,help=tr(R.string.energy_saving_detail,"暂停背景动画，自动定位间隔改为 15 分钟。计时与提醒照常；也会跟随系统省电模式。")){v->settings{it.copy(energySaving=v)}} }
-            item { HorizontalDivider() }
-            item { PanelLink(tr(R.string.ui_27c47c1d0630, "权限与数据")){a.panel="permissions"} }
-            item { PanelLink(tr(R.string.backup_title,"备份与恢复")){a.panel="backup"} }
-            item {
-                val updateState by a.appUpdates.state.collectAsState()
-                PanelLink(tr(R.string.ui_42e40f432b6d, "版本更新"),updateState.release?.let{tr(R.string.ui_0711e635bd8d,"新版本 %1\$s",it.versionName)}?:BuildConfig.VERSION_NAME){a.panel="updates"}
-            }
-            item { Text(tr(R.string.ui_d06be788976e, "禅 %1\$s · 保持此刻", BuildConfig.VERSION_NAME),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary) }
-        }
+        "settings"->SettingsPanel(a,s)
         "language"->LanguagePanel(a)
         "home"->PanelColumn(tr(R.string.ui_b5d4ccb3e850, "桌面与退出"),a){
             a.permissionsVersion
@@ -120,7 +108,7 @@ import androidx.compose.ui.platform.testTag
             HelpButton(tr(R.string.ui_b0d7729ed342,"文案设置"),tr(R.string.ui_ba9a2c79a403,"轻点短句换一句，长按查看出处。")+"\n\n"+tr(R.string.ui_b4442f4b2f60,"按主题、日夜和天气查看、增删与编辑")+if(s.settings.theme in listOf("cloud","river"))"\n\n"+tr(R.string.ui_a45d7eb6d216,"优先显示所选分类的诗句，保留原文。")else "",compact=false)
         }
         "copy-source"->PanelColumn(tr(R.string.ui_2ac1fb15aa49, "文案出处"),a){
-            val weather=if(WeatherRules.usable(s.weather,now))WeatherRules.category(s.weather.code,s.weather.wind)else"unknown"
+            val weather=WeatherRules.sceneCategory(s.weather,now)
             val dark=isNight(s,now)
             val key=quoteScope(s.settings.theme,if(dark)"night" else "day",weather,s.settings.category)
             val month=java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).monthValue

@@ -9,7 +9,7 @@
     <string name="plan_unscheduled">Unscheduled</string>
     <string name="plan_options">More options</string>
     <string name="plan_end_first">End the current focus session first.</string>
-    <string name="plan_task_details">Task details</string>
+    <string name="plan_task_details">Details</string>
     <string name="plan_missing">This item was removed.</string>
     <string name="plan_today_date">Today · %1$s</string>
     <string name="plan_today">Today</string>
@@ -37,12 +37,12 @@
     <string name="plan_saved">Saved</string>
     <string name="plan_unsaved">Could not save</string>
     <string name="plan_retry">Retry</string>
-    <string name="plan_date">Schedule</string>
+    <string name="plan_date">Date</string>
     <string name="plan_clear">Clear</string>
     <string name="plan_no_list">No list</string>
     <string name="plan_related_notes">Related notes</string>
-    <string name="plan_reopen">Mark incomplete</string>
-    <string name="plan_mark_done">Mark complete</string>
+    <string name="plan_reopen">Reopen</string>
+    <string name="plan_mark_done">Complete</string>
     <string name="plan_select_list">Choose a list</string>
     <string name="plan_note_content">Note content</string>
     <string name="plan_note_placeholder">Write a thought…</string>
@@ -58,4 +58,9 @@
     <string name="plan_list_empty">Empty list</string>
     <string name="plan_loading_notes">Loading notes</string>
     <string name="plan_read_notes_failed">Could not read notes</string>
+    <string name="plan_note_title">Note</string>
+    <string name="plan_note_options">More note options</string>
+    <string name="plan_note_category">Set category</string>
+    <string name="plan_open_linked_task">Open linked task</string>
+    <string name="plan_delete_note">Delete note</string>
 </resources>

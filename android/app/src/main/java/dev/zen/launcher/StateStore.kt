@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.time.ZoneId
+import java.util.concurrent.FutureTask
 import kotlinx.coroutines.*
 
 class StateStore internal constructor(context: Context, directory: File) {
@@ -144,6 +145,7 @@ class StateStore internal constructor(context: Context, directory: File) {
     }
 }
 class ZenApp : Application() {
+    private lateinit var startupStore:FutureTask<StateStore>
     val gateway by lazy { LauncherGateway(this) }
     internal val backups by lazy { BackupController(this) }
     override fun onConfigurationChanged(newConfig:android.content.res.Configuration){
@@ -161,18 +163,26 @@ class ZenApp : Application() {
     }
     lateinit var store: StateStore
     lateinit var platform: Platform
+    override fun attachBaseContext(base:Context) {
+        super.attachBaseContext(base)
+        UiLanguage.initialize(this)
+        // Read the persisted home state while Android initializes its startup providers.
+        startupStore=FutureTask{StateStore(this)}
+        Thread(startupStore,"Zen-state-load").start()
+    }
     override fun onCreate() {
         super.onCreate()
-        UiLanguage.initialize(this)
-        store = StateStore(this)
+        store = PerformanceTrace.measure("state.awaitStartup"){startupStore.get()}
         perform({ThemeCards.cleanUnused()})
         platform = Platform(this, store)
-        platform.createChannels()
-        platform.settleTimer("application-start")
-        val boot = bootId(this)
-        store.update { s -> if (s.usage.boot != -1 && s.usage.boot != boot) s.copy(
-            goals = s.goals.map { it.copy(active = false) }, usage = UsageCursor(),
-            monitorMessage = tr(R.string.ui_5314850768d6, "设备重启，应用目标监测已暂停。可在进行中的目标中恢复。")) else s }
+        PerformanceTrace.measure("startup.channels"){platform.createChannels()}
+        if(store.state.value.timer.status in setOf("running","complete"))platform.settleTimer("application-start")
+        if(store.state.value.usage.boot != -1){
+            val boot = bootId(this)
+            store.update { s -> if (s.usage.boot != -1 && s.usage.boot != boot) s.copy(
+                goals = s.goals.map { it.copy(active = false) }, usage = UsageCursor(),
+                monitorMessage = tr(R.string.ui_5314850768d6, "设备重启，应用目标监测已暂停。可在进行中的目标中恢复。")) else s }
+        }
     }
 }
 fun Context.zen() = applicationContext as ZenApp

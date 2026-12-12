@@ -13,7 +13,7 @@ internal object UiLanguage {
     @Volatile private var application:Context?=null
     @Volatile private var cached:Pair<String,Context>?=null
     @Volatile private var currentLocale:Locale=Locale.SIMPLIFIED_CHINESE
-    fun initialize(context:Context){application=context.applicationContext;refresh(context)}
+    fun initialize(context:Context){application=context.applicationContext?:context;refresh(context)}
     fun refresh(context:Context){currentLocale=resolveLocale(context);cached=null}
     fun selected(context:Context):String = if(Build.VERSION.SDK_INT>=33)
         context.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags()

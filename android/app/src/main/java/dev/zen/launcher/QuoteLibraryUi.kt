@@ -31,7 +31,7 @@ private val quoteCategories get()=listOf("scene" to tr(R.string.ui_0f70eef46ff0,
 @Composable fun QuoteLibraryPanel(a:MainActivity,s:AppState,now:Long){
     var theme by rememberSaveable{mutableStateOf(s.settings.theme)}
     var phase by rememberSaveable{mutableStateOf(if(isNight(s,now))"night"else"day")}
-    var weather by rememberSaveable{mutableStateOf(if(WeatherRules.usable(s.weather,now))WeatherRules.category(s.weather.code,s.weather.wind)else"unknown")}
+    var weather by rememberSaveable{mutableStateOf(WeatherRules.sceneCategory(s.weather,now))}
     var category by rememberSaveable{mutableStateOf(s.settings.category)}
     var month by rememberSaveable{mutableIntStateOf(LocalDate.now().monthValue)}
     var deleted by rememberSaveable{mutableStateOf(false)}

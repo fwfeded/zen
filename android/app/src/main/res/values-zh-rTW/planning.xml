@@ -58,4 +58,9 @@
     <string name="plan_list_empty">空列表</string>
     <string name="plan_loading_notes">正在讀取筆記</string>
     <string name="plan_read_notes_failed">無法讀取筆記</string>
+    <string name="plan_note_title">筆記</string>
+    <string name="plan_note_options">筆記更多操作</string>
+    <string name="plan_note_category">設定分類</string>
+    <string name="plan_open_linked_task">開啟關聯任務</string>
+    <string name="plan_delete_note">刪除筆記</string>
 </resources>

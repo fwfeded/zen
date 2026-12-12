@@ -42,10 +42,10 @@ import java.util.UUID
     @EncodeDefault(EncodeDefault.Mode.NEVER) val recoverForegroundAtStart: Boolean = false
 )
 @Serializable data class City(val id: String, val name: String, val region: String, val lat: Double, val lon: Double, val zone: String = "auto")
-fun cityDisplayName(city:City?):String = when(city?.name){
+internal fun City.hasDisplayName()=name.isNotBlank()&&name!="当前位置"&&name!="城市待识别"
+fun cityDisplayName(city:City?):String = when(city){
     null -> tr(R.string.ui_b40f82791b7c, "所在地天气")
-    "当前位置","城市待识别","" -> tr(R.string.city_pending,"城市待识别")
-    else -> city.name
+    else -> if(city.hasDisplayName())city.name else tr(R.string.city_pending,"城市待识别")
 }
 @Serializable data class Weather(
     val city: City? = null, val code: Int = -1, val temp: Double? = null, val wind: Double = 0.0,
@@ -238,6 +238,9 @@ object WeatherRules {
     fun usable(w: Weather, now: Long) = w.dataAt>0&&now-w.dataAt in -300_000..86_400_000&&
         w.temp?.isFinite()==true&&category(w.code,w.wind)!="unknown"
     fun stale(w: Weather, now: Long) = w.dataAt<=0||now-w.dataAt>1_800_000
+    // The last observation may still be useful to read after it stops describing the scene.
+    fun sceneCategory(w:Weather,now:Long):String =
+        if(w.city!=null&&!stale(w,now)&&usable(w,now))category(w.code,w.wind) else "unknown"
     fun retryDelay(failures:Int)=minOf(900_000L,30_000L shl (failures-1).coerceIn(0,5))
     fun shouldRefresh(w:Weather,now:Long,force:Boolean=false):Boolean {
         if(force)return true

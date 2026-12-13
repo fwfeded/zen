@@ -2,6 +2,9 @@
 package dev.zen.launcher
 
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -13,6 +16,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
@@ -138,13 +146,27 @@ private class HomeSnapshot(val state:AppState) {
             }
         }) {
             ZenHomeBackHandler(a)
-            Landscape(stored,now,active,if(quiet)null else sceneInteraction,visible=!quiet && a.panel.isEmpty())
-            Box(if(a.panel.isEmpty())Modifier else Modifier.clearAndSetSemantics {}) {
-                if(quiet&&!expandedHome)QuietFocusHome(a,s,p,dark){expandedHome=true}
-                else Home(a,s,now,dark,homePalette(s.settings.theme,dark,p),quiet){expandedHome=false}
+            val covered=remember(a.panel){mutableStateOf(Rect.Zero)}
+            // In portrait a full-width opaque sheet hides the middle of the desktop. Keep both
+            // system bars and the rounded corners. Narrow or transparent sheets take the full path.
+            val visible=if(a.panel.isNotEmpty()&&p.paper.alpha==1f)Modifier.drawWithContent {
+                val area=covered.value
+                val top=area.top+PanelTopRadius.toPx()+1f
+                if(area.left<=0f&&area.right>=size.width&&area.bottom>top+1f){
+                    clipRect(bottom=top){this@drawWithContent.drawContent()}
+                    if(area.bottom<size.height)clipRect(top=area.bottom-1f){this@drawWithContent.drawContent()}
+                }else drawContent()
+            }else Modifier
+            Box(Modifier.fillMaxSize().then(visible)){
+                Landscape(stored,now,active,if(quiet)null else sceneInteraction,visible=!quiet && a.panel.isEmpty())
+                Box(if(a.panel.isEmpty())Modifier else Modifier.clearAndSetSemantics {}) {
+                    if(quiet&&!expandedHome)QuietFocusHome(a,s,p,dark){expandedHome=true}
+                    else Home(a,s,now,dark,homePalette(s.settings.theme,dark,p),quiet){expandedHome=false}
+                }
             }
             PlanningNoteSessionProvider(stored.notes,a){
-                if(a.panel.isNotEmpty()) ZenPanel(a,s.settings.motion,p.paper){
+                if(a.panel.isNotEmpty()) ZenPanel(a,s.settings.motion,p.paper,
+                    Modifier.onGloballyPositioned { covered.value=it.boundsInRoot() }){
                     val panelTime=when(a.panel){
                         "weather","copy-source","quote-library"->now
                         else->now/60_000*60_000
@@ -184,6 +206,43 @@ private class HomeSnapshot(val state:AppState) {
         Box(modifier) { content() }
     }
 }
+@Composable private fun HomePanelButton(kind:String,label:String,p:Palette,theme:String,open:()->Unit){
+    PanelNavigationButton(kind,label,theme=theme,tint=p.muted,activeTint=p.ink,onClick=open)
+}
+
+/** Navigating can dispose a control on the next frame. Show focus/press in place instead of
+ * starting an animation under the incoming screen. Keep the button's 48 dp target and role. */
+@Composable internal fun PanelNavigationButton(
+    kind:String,label:String,modifier:Modifier=Modifier,enabled:Boolean=true,theme:String="water",
+    tint:Color=MaterialTheme.colorScheme.secondary,activeTint:Color=MaterialTheme.colorScheme.onSurface,
+    onClick:()->Unit
+){
+    val input=remember { MutableInteractionSource() }
+    val pressed by input.collectIsPressedAsState()
+    val focused by input.collectIsFocusedAsState()
+    val ink=when {
+        !enabled -> tint.copy(alpha=.38f)
+        pressed||focused -> activeTint
+        else -> tint
+    }
+    Box(modifier.size(48.dp).clickable(enabled=enabled,interactionSource=input,indication=null,
+        role=Role.Button,onClick=onClick).semantics{contentDescription=label},contentAlignment=Alignment.Center){
+        LineIcon(kind,ink,theme)
+    }
+}
+
+@Composable internal fun PanelCloseButton(onClose:()->Unit){
+    val input=remember { MutableInteractionSource() }
+    val pressed by input.collectIsPressedAsState()
+    val focused by input.collectIsFocusedAsState()
+    CompositionLocalProvider(LocalRippleConfiguration provides null){
+        TextButton(onClick=onClose,interactionSource=input) {
+            Text(tr(R.string.ui_3fd47edce45b,"关闭"),
+                color=if(pressed||focused)MaterialTheme.colorScheme.onSurface else Color.Unspecified)
+        }
+    }
+}
+
 @Composable private fun Home(a:MainActivity,s:AppState,now:Long,dark:Boolean,p:Palette,canCollapse:Boolean=false,onCollapse:()->Unit={}) {
     val date=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault());val t=s.timer
     val weather=WeatherRules.sceneCategory(s.weather,now)
@@ -204,10 +263,10 @@ private class HomeSnapshot(val state:AppState) {
             if(canCollapse)TextButton(onClick=onCollapse,modifier=Modifier.weight(1f).testTag("collapse-home"),
                 contentPadding=PaddingValues(horizontal=2.dp)){Text(tr(R.string.ui_77b797e7b179,"收起桌面"),fontSize=12.sp,color=p.muted)}
             else Text(tr(R.string.ui_c83f7e6e0056,"禅"),fontFamily=ZenSerif,fontSize=24.sp,color=p.ink,modifier=Modifier.weight(1f))
-            IconButton(onClick={a.panel="todo"},modifier=Modifier.semantics{contentDescription=tr(R.string.plan_hub,"计划与笔记")}){LineIcon("todo",p.muted,s.settings.theme)}
-            IconButton(onClick={a.panel="calendar"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_305471d2e26d,"专注统计")}){LineIcon("stats",p.muted,s.settings.theme)}
-            IconButton(onClick={a.panel="search"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_4c2f7d4f1ced,"查找应用")}){LineIcon("search",p.muted,s.settings.theme)}
-            IconButton(onClick={a.panel="settings"},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_df3d58c7d84b,"设置")}){LineIcon("more",p.muted,s.settings.theme)}
+            HomePanelButton("todo",tr(R.string.plan_hub,"计划与笔记"),p,s.settings.theme){a.panel="todo"}
+            HomePanelButton("stats",tr(R.string.ui_305471d2e26d,"专注统计"),p,s.settings.theme){a.panel="calendar"}
+            HomePanelButton("search",tr(R.string.ui_4c2f7d4f1ced,"查找应用"),p,s.settings.theme){a.panel="search"}
+            HomePanelButton("more",tr(R.string.ui_df3d58c7d84b,"设置"),p,s.settings.theme){a.panel="settings"}
         }
         BoxWithConstraints(Modifier.widthIn(max=480.dp).fillMaxWidth().weight(1f)) {
             val skyHeight=maxHeight*(4f/9f)

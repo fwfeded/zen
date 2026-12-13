@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.io.StringReader
 import java.nio.channels.FileChannel
 import java.util.RandomAccess
@@ -26,7 +27,8 @@ internal data class StateHead(
     val noteBytes: Long,
     val usage: UsageCursor,
     val goalUsedMs: Map<String, Long>,
-    val noteFormat: Int = 0
+    val noteFormat: Int = 0,
+    val journal: NoteJournalRef? = null
 )
 
 internal data class StoredState(
@@ -129,11 +131,18 @@ internal class PartitionedStateFiles(directory: File) {
 
     private fun readHead(text: String, normalize: (AppState) -> AppState): StoredState {
         val head = json.decodeFromString<StateHead>(text)
-        require(head.storageVersion == 1 && head.noteCount in 0..PlanningTools.MAX_NOTES && head.noteFormat in 0..1)
+        require(head.storageVersion == 1 && head.noteCount in 0..PlanningTools.MAX_NOTES && head.noteFormat in 0..2)
         require((head.noteCount == 0) == (head.notes == null))
+        require((head.noteFormat == 2) == (head.journal != null))
+        val journal = head.journal
+        if (journal != null) {
+            require(journal.id != head.notes)
+            journal.validate(head.noteCount, head.noteBytes)
+        }
         // Legacy JSON can use six bytes for one escaped UTF-16 unit in both bodies and IDs.
         require(if (head.notes == null) head.noteBytes == 0L else head.noteBytes in 1L..MAX_NOTE_BYTES)
-        if (head.notes != null && head.noteFormat == 1) require(head.noteBytes >= IndexedNoteFile.minimumBytes(head.noteCount))
+        val baseCount = journal?.baseCount ?: head.noteCount
+        if (head.notes != null && head.noteFormat != 0) require(head.noteBytes >= IndexedNoteFile.minimumBytes(baseCount))
         val core = json.decodeFromString<AppState>(part("core", head.core).readText())
         require(core.notes.isEmpty() && core.usage == UsageCursor() && core.goals.all { it.usedMs == 0L })
         val ids = core.goals.map { it.id }.toSet()
@@ -148,7 +157,20 @@ internal class PartitionedStateFiles(directory: File) {
                 input.channel.map(FileChannel.MapMode.READ_ONLY, 0, head.noteBytes)
             }
             val original = mapRevision()
-            if (head.noteFormat == 1) return@let IndexedStoredNotes(head.noteCount, base, original, ::mapRevision)
+            if (head.noteFormat != 0) {
+                fun mapChanges(ref: NoteJournalRef) = FileInputStream(notePart(ref.id, 2)).use { input ->
+                    // Pin only committed bytes, never a tail left by an interrupted append.
+                    require(input.channel.size() >= ref.bytes)
+                    input.channel.map(FileChannel.MapMode.READ_ONLY, 0, ref.bytes.toLong())
+                }
+                val changes = journal?.let(::mapChanges)
+                return@let IndexedStoredNotes(head.noteCount) { retry ->
+                    val links = NoteLinks(base)
+                    val archive = IndexedNoteFile(if (retry) mapRevision() else original, baseCount, links)
+                    if (journal == null) archive else JournalDirectory(archive, journal,
+                        if (retry) mapChanges(journal) else requireNotNull(changes), head.noteCount, links)
+                }
+            }
             var retry = false
             JsonStoredNotes(head.noteCount) {
                 try {
@@ -195,30 +217,52 @@ internal class PartitionedStateFiles(directory: File) {
             var noteId = old?.notes
             var noteBytes = old?.noteBytes ?: 0L
             var noteFormat = old?.noteFormat ?: 0
+            var journal = old?.journal
             var filters = previous.noteFilters
             val notes = next.notes
             // An ordinary edit must read the previous version before retiring it. A failed lazy
             // read may never turn a damaged library into an empty or partially replaced one.
             if (old == null || (notes !== previous.state.notes && readPlanningNotes(previous.state.notes) != notes)) {
                 if (notes.isEmpty()) {
+                    journal = null
                     noteId = null
                     noteBytes = 0L
                     noteFormat = 0
                     filters = null
                 } else {
-                    noteId = newId()
-                    noteFormat = 1
-                    val file = notePart(noteId, noteFormat)
-                    staged += file
                     val oldRows = if (old == null) emptyList() else readPlanningNotes(previous.state.notes)
                     val oldFilters = filters ?: (previous.state.notes as? IndexedStoredNotes)?.savedFilters()
-                    val encoded = PerformanceTrace.measure("notes.encode") { IndexedNoteFile.encode(notes, oldRows, oldFilters) }
-                    noteBytes = replace(file, encoded.data)
-                    filters = encoded.filters
+                    val delta = if (noteFormat == 0) null else PerformanceTrace.measure("notes.delta") {
+                        NoteJournal.encode(oldRows, notes, oldFilters, old?.journal, noteBytes)
+                    }
+                    if (delta == null) {
+                        journal = null
+                        noteId = newId()
+                        noteFormat = 1
+                        val file = notePart(noteId, noteFormat)
+                        staged += file
+                        val encoded = PerformanceTrace.measure("notes.encode") { IndexedNoteFile.encode(notes, oldRows, oldFilters) }
+                        noteBytes = replace(file, encoded.data)
+                        filters = encoded.filters
+                    } else {
+                        noteFormat = 2
+                        val prior = old?.journal
+                        val id = prior?.id ?: newId()
+                        val file = notePart(id, noteFormat)
+                        if (prior == null) {
+                            staged += file
+                            replace(file, delta.data)
+                        } else {
+                            append(file, prior.bytes.toLong(), delta.data)
+                        }
+                        journal = NoteJournalRef(id, (prior?.bytes ?: 0) + delta.data.size,
+                            prior?.baseCount ?: oldRows.size, (prior?.records ?: 0) + 1)
+                        filters = delta.filters
+                    }
                 }
             }
             if (staged.isNotEmpty()) syncStateDirectory(root)
-            val head = StateHead(1, coreId, noteId, notes.size, noteBytes, next.usage, amounts, noteFormat)
+            val head = StateHead(1, coreId, noteId, notes.size, noteBytes, next.usage, amounts, noteFormat, journal)
             replace(headFile, json.encodeToString(head).toByteArray(Charsets.UTF_8))
             published = true
             lock.revision++
@@ -231,10 +275,24 @@ internal class PartitionedStateFiles(directory: File) {
             } else {
                 if (old.core != coreId) part("core", old.core).delete()
                 if (old.notes != noteId) old.notes?.let { notePart(it, old.noteFormat).delete() }
+                if (old.journal?.id != journal?.id) old.journal?.let { notePart(it.id, 2).delete() }
             }
             return StoredState(next, head, core, noteFilters = filters)
         } finally {
             if (!published) staged.forEach { it.delete() }
+        }
+    }
+
+    private fun append(file: File, committed: Long, bytes: ByteArray) {
+        check(file.isFile)
+        RandomAccessFile(file, "rw").use { output ->
+            check(output.length() >= committed)
+            // Readers of any earlier revision have at most this prefix mapped. Its bytes
+            // are immutable. Only an unpublished tail may be discarded on retry.
+            if (output.length() > committed) output.setLength(committed)
+            output.seek(committed)
+            output.write(bytes)
+            output.fd.sync()
         }
     }
 
@@ -255,7 +313,8 @@ internal class PartitionedStateFiles(directory: File) {
     }
 
     private fun cleanup(head: StateHead?) {
-        val keep = setOf(head?.core?.let { part("core", it).name }, head?.notes?.let { notePart(it, head.noteFormat).name })
+        val keep = setOf(head?.core?.let { part("core", it).name },
+            head?.notes?.let { notePart(it, head.noteFormat).name }, head?.journal?.let { notePart(it.id, 2).name })
         val obsolete = root.listFiles { file ->
             file.isFile && (file.name == "zen-state.json.new" || (generationFile.matches(file.name) && file.name !in keep))
         }.orEmpty()
@@ -301,7 +360,7 @@ internal class PartitionedStateFiles(directory: File) {
         }
     }
 
-    private fun notePart(id: String, format: Int) = part("notes", id, if (format == 1) "bin" else "json")
+    private fun notePart(id: String, format: Int) = part("notes", id, if (format == 0) "json" else "bin")
 
     private fun part(type: String, id: String, extension: String = "json"): File {
         if (!generation.matches(id)) throw IOException("Invalid state generation")

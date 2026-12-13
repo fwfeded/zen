@@ -20,6 +20,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 
+internal val PanelTopRadius=28.dp
+
 internal class PanelDismissal(val close:()->Unit){
     var beforeClose:((()->Unit)->Unit)?=null
     fun request(){val guard=beforeClose;if(guard!=null)guard(close)else close()}
@@ -27,7 +29,7 @@ internal class PanelDismissal(val close:()->Unit){
 internal val LocalPanelDismissal=staticCompositionLocalOf<PanelDismissal?>{null}
 
 /** Keep component navigation in one rendering window. Animate position, never content measurement. */
-@Composable internal fun ZenPanel(a:MainActivity,motion:Boolean,paper:Color,content:@Composable ()->Unit) {
+@Composable internal fun ZenPanel(a:MainActivity,motion:Boolean,paper:Color,modifier:Modifier=Modifier,content:@Composable ()->Unit) {
     val focus=LocalFocusManager.current
     val route=a.panel
     val dismissal=remember(a){PanelDismissal{a.panel=""}}
@@ -41,8 +43,8 @@ internal val LocalPanelDismissal=staticCompositionLocalOf<PanelDismissal?>{null}
                 onClickLabel=tr(R.string.ui_e453bb7ac8e1, "关闭面板")){dismissal.request()}.semantics{contentDescription=tr(R.string.ui_e453bb7ac8e1, "关闭面板")})
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets.ime))
             .padding(top=24.dp),contentAlignment=Alignment.BottomCenter) {
-            Surface(Modifier.widthIn(max=640.dp).fillMaxWidth().semantics{isTraversalGroup=true;paneTitle=tr(R.string.ui_8a12b6acdafd, "功能面板")},
-                shape=RoundedCornerShape(topStart=28.dp,topEnd=28.dp),color=paper) {
+            Surface(modifier.widthIn(max=640.dp).fillMaxWidth().semantics{isTraversalGroup=true;paneTitle=tr(R.string.ui_8a12b6acdafd, "功能面板")},
+                shape=RoundedCornerShape(topStart=PanelTopRadius,topEnd=PanelTopRadius),color=paper) {
                 Column {
                     // Only the handle dismisses on drag, leaving fields and scrolling unaffected.
                     Box(Modifier.fillMaxWidth().height(28.dp).pointerInput(Unit){

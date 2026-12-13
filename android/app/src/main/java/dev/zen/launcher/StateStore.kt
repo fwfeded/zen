@@ -122,7 +122,9 @@ class StateStore internal constructor(context: Context, directory: File) {
                     return@synchronized false
                 }
             }
-            persist(next, replaceAll = previous == null)
+            // An imported backup is a self-contained snapshot. It must not depend on any
+            // previous archive or retain obsolete journal records, even for a one-row diff.
+            persist(next, replaceAll = true)
         }
 
     private fun refresh(): Boolean {

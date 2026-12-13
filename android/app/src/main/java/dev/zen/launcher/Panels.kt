@@ -19,10 +19,12 @@ import androidx.compose.ui.platform.testTag
 
 @Composable fun PanelHeader(title:String,a:MainActivity,onBack:(()->Unit)?=null,help:String?=null){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-        if(a.hasParentPanel||onBack!=null)IconButton(onClick={if(onBack!=null)onBack()else a.backFromPanel()},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_b6050ccef309, "返回上一页")}){LineIcon("back",MaterialTheme.colorScheme.secondary)}
+        if(a.hasParentPanel||onBack!=null)PanelNavigationButton("back",tr(R.string.ui_b6050ccef309,"返回上一页")){
+            if(onBack!=null)onBack()else a.backFromPanel()
+        }
         Text(title,fontFamily=ZenSerif,fontSize=22.sp,modifier=Modifier.weight(1f))
         if(help!=null)HelpButton(title,help)
-        TextButton(onClick={a.panel=""}){Text(tr(R.string.ui_3fd47edce45b, "关闭"))}
+        PanelCloseButton { a.panel="" }
     }
 }
 @Composable fun PanelColumn(title:String,a:MainActivity,spacing:Dp=8.dp,onBack:(()->Unit)?=null,pinned:@Composable ColumnScope.()->Unit={},content:@Composable ColumnScope.()->Unit) {

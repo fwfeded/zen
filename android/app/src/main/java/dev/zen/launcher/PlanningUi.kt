@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +24,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -187,7 +190,8 @@ private fun pickPlanningDate(a:MainActivity,current:String,onDate:(String)->Unit
 @Composable private fun PlanningHeader(a:MainActivity,title:String,onBack:(()->Unit)?=null,more:(()->Unit)?=null,
     overlayShortcut:Boolean=false,actions:(@Composable ()->Unit)?=null,onClose:()->Unit={a.panel=""}){
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-        if(onBack!=null)IconButton(onClick=onBack,modifier=Modifier.testTag("planning-back").semantics{contentDescription=tr(R.string.ui_b6050ccef309,"返回上一页")}){LineIcon("back",MaterialTheme.colorScheme.secondary)}
+        if(onBack!=null)PanelNavigationButton("back",tr(R.string.ui_b6050ccef309,"返回上一页"),
+            Modifier.testTag("planning-back"),onClick=onBack)
         Text(title,Modifier.weight(1f).semantics{heading()},fontFamily=ZenSerif,
             fontSize=if(actions==null)22.sp else 18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
         if(more!=null)IconButton(onClick=more,modifier=Modifier.testTag("planning-more").semantics{
@@ -198,7 +202,7 @@ private fun pickPlanningDate(a:MainActivity,current:String,onDate:(String)->Unit
             IconButton(onClick=onClose,modifier=Modifier.testTag("planning-close-task").semantics{
                 contentDescription=tr(R.string.ui_e453bb7ac8e1,"关闭面板")
             }){LineIcon("close",MaterialTheme.colorScheme.onSurface)}
-        }else TextButton(onClick=onClose){Text(tr(R.string.ui_3fd47edce45b,"关闭"))}
+        }else PanelCloseButton(onClose)
     }
 }
 
@@ -261,8 +265,6 @@ internal class NoteResults(val rows:PlanningNoteRows,val firstRows:List<NoteList
         NoteListEntry(rows[index])
     }.also{recent[index]=it}
 
-    fun keyAt(index:Int):Any=try{"note-${cached(index)?.note?.id?:rows.idAt(index)}"}
-        catch(_:NoteReadException){index}
 }
 
 internal class PlanningNoteSession(val source:List<PlanNote>){
@@ -347,7 +349,10 @@ private class PlanningNoteArchive(private val session:PlanningNoteSession) {
 }
 
 private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Unit){
-    items(results.rows.size,key=results::keyAt){index->
+    // LazyColumn indexes more than 100 offscreen keys during layout. Reading IDs here
+    // touches the mapped file on the UI thread. Rows are immutable for one result, and
+    // their local state, load jobs and saved return position are already scoped below.
+    items(results.rows.size,contentType={ "planning-note" }){index->
         val initial=results.cached(index)
         if(initial!=null)PlanningNoteRow(initial){open(initial.note)}
         else {
@@ -745,10 +750,21 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
 
 @Composable private fun PlanningNoteRow(entry:NoteListEntry,onClick:()->Unit){
     val preview=entry.preview
-    Column(Modifier.fillMaxWidth().clickable(onClick=onClick).padding(vertical=16.dp).testTag("planning-note-${entry.note.id}")){
-        Text(preview.title.ifEmpty{tr(R.string.plan_empty_note,"空白笔记")},fontSize=16.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
-        if(preview.excerpt.isNotEmpty())Text(preview.excerpt,fontSize=13.sp,lineHeight=22.sp,color=MaterialTheme.colorScheme.secondary,maxLines=2,overflow=TextOverflow.Ellipsis)
-    };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+    val base=LocalTextStyle.current
+    val colors=MaterialTheme.colorScheme
+    val ink=LocalContentColor.current
+    val line=colors.outlineVariant.copy(alpha=.5f)
+    Column(Modifier.fillMaxWidth().drawBehind{
+        val stroke=1.dp.roundToPx().toFloat()
+        val y=size.height-stroke/2f
+        drawLine(line,Offset(0f,y),Offset(size.width,y),stroke)
+    }.padding(bottom=1.dp).clickable(onClick=onClick).padding(vertical=16.dp).testTag("planning-note-${entry.note.id}")){
+        BasicText(preview.title.ifEmpty{tr(R.string.plan_empty_note,"空白笔记")},
+            style=remember(base,ink){base.copy(fontSize=16.sp,color=ink)},maxLines=2,overflow=TextOverflow.Ellipsis)
+        if(preview.excerpt.isNotEmpty())BasicText(preview.excerpt,
+            style=remember(base,colors.secondary){base.copy(fontSize=13.sp,lineHeight=22.sp,color=colors.secondary)},
+            maxLines=2,overflow=TextOverflow.Ellipsis)
+    }
 }
 
 @Composable private fun PlanningPicker(title:String,options:List<Pair<String,String>>,onSelect:(String)->Unit,onClose:()->Unit){
@@ -855,9 +871,8 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
 @OptIn(ExperimentalLayoutApi::class)
 @Composable private fun PlanningNoteHeader(status:SaveStatus,canGoBack:Boolean,onBack:()->Unit,onRetry:()->Unit,actions:@Composable ()->Unit){
     Row(Modifier.fillMaxWidth().testTag("planning-editor-header"),verticalAlignment=Alignment.CenterVertically){
-        IconButton(onClick=onBack,enabled=canGoBack,modifier=Modifier.size(48.dp).testTag("planning-back").semantics{
-            contentDescription=tr(R.string.ui_b6050ccef309,"返回上一页")
-        }){LineIcon("back",MaterialTheme.colorScheme.secondary)}
+        PanelNavigationButton("back",tr(R.string.ui_b6050ccef309,"返回上一页"),
+            Modifier.testTag("planning-back"),enabled=canGoBack,onClick=onBack)
         // A long translation or large text can wrap the status without displacing either control.
         FlowRow(Modifier.weight(1f),horizontalArrangement=Arrangement.SpaceBetween){
             Text(tr(R.string.plan_note_title,"笔记"),Modifier.align(Alignment.CenterVertically).semantics{heading()},

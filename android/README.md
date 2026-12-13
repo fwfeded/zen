@@ -1,6 +1,6 @@
 # 禅 Android 源码
 
-原生 Kotlin + Jetpack Compose，Android 10+。版本 0.6.7。六个内置主题及构建资源均在此目录中。
+原生 Kotlin + Jetpack Compose，Android 10+。版本 0.6.8。六个内置主题及构建资源均在此目录中。
 
 - [构建与签名指南](../BUILDING.md)
 - [代码结构](../docs/ARCHITECTURE.md)

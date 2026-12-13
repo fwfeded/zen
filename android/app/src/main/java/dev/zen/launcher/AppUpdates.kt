@@ -8,10 +8,12 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -85,6 +87,11 @@ class AppUpdates(private val activity:Activity,
             initialization.join()
             // Do not compete with the first home frame or rapid app switching.
             delay(1500)
+            // A scheduled check would disable the editor and replace address validation.
+            // pause() cancels this wait. A manual check still counts towards the daily limit.
+            if (activity is MainActivity && activity.panel == "updates") {
+                snapshotFlow { activity.panel }.first { it != "updates" }
+            }
             check(automatic=true)
         }
     }

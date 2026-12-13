@@ -51,18 +51,16 @@ internal fun planningSearchReads(source: List<PlanNote>) =
 
 internal class IndexedStoredNotes(
     size: Int,
-    private val base: AppState,
-    private val pinned: ByteBuffer,
-    private val reopen: () -> ByteBuffer
+    private val open: (retry: Boolean) -> NoteDirectory
 ) : StoredNotes(size) {
-    private var current: IndexedNoteFile? = null
+    private var current: NoteDirectory? = null
     private var failed = false
 
-    private fun <T> access(work: (IndexedNoteFile) -> T): T {
+    private fun <T> access(work: (NoteDirectory) -> T): T {
         val archive = synchronized(this) {
             current ?: try {
                 PerformanceTrace.measure("notes.index") {
-                    IndexedNoteFile(if (failed) reopen() else pinned, size, base)
+                    open(failed)
                 }.also { current = it }
             } catch (e: Exception) {
                 failed = true
@@ -95,10 +93,72 @@ internal class IndexedStoredNotes(
         } }
         return object : PlanningNoteRows {
             override val size get() = filtered?.size ?: this@IndexedStoredNotes.size
-            private fun position(book: IndexedNoteFile, index: Int) = filtered?.get(index) ?: book.newest(index)
+            private fun position(book: NoteDirectory, index: Int) = filtered?.get(index) ?: book.newest(index)
             override fun idAt(index: Int) = access { it.metadata(position(it, index)).id }
             override fun get(index: Int) = access { it.note(position(it, index)) }
         }
+    }
+}
+
+internal class NoteLinks(base: AppState) {
+    val tasks = base.todos.associateBy { it.id }
+    val lists = base.planLists.mapTo(mutableSetOf()) { it.id }
+}
+
+internal enum class NoteAccess { INDIVIDUAL, FULL }
+internal data class EncodedNotes(val data: ByteArray, val filters: NoteSearchFilters)
+
+/** Full archives and their journal views use the same stable ordering and query cache. */
+internal abstract class NoteDirectory(val count: Int) {
+    abstract val filters: NoteSearchFilters?
+    abstract val bodyCount: Int
+    abstract fun readStats(): PlanningNoteReads
+    abstract fun newest(position: Int): Int
+    abstract fun lookup(id: String): Int?
+    abstract fun metadata(index: Int): IndexedNoteFile.Metadata
+    abstract fun note(index: Int, reason: NoteAccess = NoteAccess.INDIVIDUAL): PlanNote
+    abstract fun validateForSearch()
+    abstract fun matches(query: NoteTextQuery, i: Int): Boolean
+
+    private data class SearchKey(val listId: String?, val taskId: String?, val text: String)
+    // Only the visible directory needs a query cache, never each journal payload.
+    private val recentQueries by lazy {
+        object : LinkedHashMap<SearchKey, IntArray>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SearchKey, IntArray>?) = size > 8
+        }
+    }
+    private var searches = PlanningSearchReads()
+    fun searchStats() = synchronized(recentQueries) { searches }
+
+    fun search(listId: String?, taskId: String?, text: String): IntArray {
+        val key = SearchKey(listId, taskId, text)
+        synchronized(recentQueries) { recentQueries[key]?.let {
+            searches = searches.copy(cachedQueries = searches.cachedQueries + 1)
+            return it
+        } }
+        val query = NoteTextQuery(text)
+        validateForSearch()
+        val matches = matchingRows(listId, taskId) { matches(query, it) }
+        synchronized(recentQueries) {
+            recentQueries[key] = matches
+            searches = searches.copy(queries = searches.queries + 1, candidates = searches.candidates + query.candidates,
+                decodedStrings = searches.decodedStrings + query.decodedStrings)
+        }
+        return matches
+    }
+
+    fun matchingRows(listId: String?, taskId: String?, matches: (Int) -> Boolean): IntArray {
+        val rows = IntArray(count)
+        var used = 0
+        for (position in 0 until count) {
+            val i = if (taskId == null) newest(position) else position
+            if (listId != null || taskId != null) {
+                val meta = metadata(i)
+                if ((listId != null && meta.listId != listId) || (taskId != null && meta.taskId != taskId)) continue
+            }
+            if (matches(i)) rows[used++] = i
+        }
+        return rows.copyOf(used)
     }
 }
 
@@ -108,34 +168,24 @@ internal class IndexedStoredNotes(
  * without parsing any body or allocating an object for each note. Breaking timestamp ties by
  * original position preserves the stable sort used by older versions.
  */
-internal enum class NoteAccess { INDIVIDUAL, FULL }
-internal data class EncodedNotes(val data: ByteArray, val filters: NoteSearchFilters)
-
 internal class IndexedNoteFile(
     private val file: ByteBuffer,
-    private val count: Int,
-    base: AppState
-) {
+    count: Int,
+    private val links: NoteLinks
+) : NoteDirectory(count) {
     internal data class Metadata(val id: String, val listId: String?, val taskId: String?, val updatedAt: Long,
         val bodyStart: Int, val bodyLength: Int, val bodyCrc: Int)
-    private val tasks = base.todos.associateBy { it.id }
-    private val lists = base.planLists.mapTo(mutableSetOf()) { it.id }
     private val slots: Int
     private val tables: ByteBuffer
-    val filters: NoteSearchFilters?
+    override val filters: NoteSearchFilters?
     private val recordStart: Int
     private val recordsCrc: Int?
-    private val searchData = lazy { PerformanceTrace.measure("notes.search.bytes") { checkedSearchBytes() } }
-    private data class SearchKey(val listId: String?, val taskId: String?, val text: String)
-    private val recentQueries = object : LinkedHashMap<SearchKey, IntArray>(8, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<SearchKey, IntArray>?) = size > 8
-    }
-    private var searches = PlanningSearchReads()
+    private val searchData = lazy { PerformanceTrace.measure("notes.search.bytes") { ByteBuffer.wrap(checkedSearchBytes()) } }
     private val metadata: Array<Metadata?>
     private val bodies: Array<PlanNote?>
     private var individualReads = 0
     private var fullReads = 0
-    @Volatile var bodyCount = 0
+    @Volatile override var bodyCount = 0
         private set
 
     init {
@@ -163,8 +213,7 @@ internal class IndexedNoteFile(
         bodies = arrayOfNulls(count)
     }
 
-    @Synchronized fun readStats() = PlanningNoteReads(individual = individualReads, full = fullReads)
-    fun searchStats() = synchronized(recentQueries) { searches }
+    @Synchronized override fun readStats() = PlanningNoteReads(individual = individualReads, full = fullReads)
 
     private fun checkedSearchBytes(): ByteArray {
         val data = file.bytes(recordStart, file.capacity() - recordStart)
@@ -192,54 +241,27 @@ internal class IndexedNoteFile(
         return data
     }
 
-    fun search(listId: String?, taskId: String?, text: String): IntArray {
-        val key = SearchKey(listId, taskId, text)
-        synchronized(recentQueries) { recentQueries[key]?.let {
-            searches = searches.copy(cachedQueries = searches.cachedQueries + 1)
-            return it
-        } }
-        val query = NoteTextQuery(text)
-        val data = searchData.value
-        val raw = ByteBuffer.wrap(data)
-        val matches = matchingRows(listId, taskId) { i ->
-            if (!query.accepts(filters, i)) false else {
-                val start = tables.getInt(i * 4) - recordStart
-                val end = tables.getInt((i + 1) * 4) - recordStart
-                require(start >= 0 && end <= data.size && end - start >= ROW_HEADER)
-                val headerSize = raw.getInt(start)
-                require(headerSize in 0..minOf(4096, end - start - ROW_HEADER))
-                val body = start + ROW_HEADER + headerSize
-                query.matches(data, body, end - body, filters, i)
-            }
-        }
-        synchronized(recentQueries) {
-            recentQueries[key] = matches
-            searches = searches.copy(queries = searches.queries + 1, candidates = searches.candidates + query.candidates,
-                decodedStrings = searches.decodedStrings + query.decodedStrings)
-        }
-        return matches
+    override fun validateForSearch() { searchData.value }
+
+    override fun matches(query: NoteTextQuery, i: Int): Boolean {
+        if (!query.accepts(filters, i)) return false
+        val raw = searchData.value
+        val data = raw.array()
+        val start = tables.getInt(i * 4) - recordStart
+        val end = tables.getInt((i + 1) * 4) - recordStart
+        require(start >= 0 && end <= data.size && end - start >= ROW_HEADER)
+        val headerSize = raw.getInt(start)
+        require(headerSize in 0..minOf(4096, end - start - ROW_HEADER))
+        val body = start + ROW_HEADER + headerSize
+        return query.matches(data, body, end - body, filters, i)
     }
 
-    fun matchingRows(listId: String?, taskId: String?, matches: (Int) -> Boolean): IntArray {
-        val rows = IntArray(count)
-        var used = 0
-        for (position in 0 until count) {
-            val i = if (taskId == null) newest(position) else position
-            if (listId != null || taskId != null) {
-                val meta = metadata(i)
-                if ((listId != null && meta.listId != listId) || (taskId != null && meta.taskId != taskId)) continue
-            }
-            if (matches(i)) rows[used++] = i
-        }
-        return rows.copyOf(used)
-    }
-
-    fun newest(position: Int): Int {
+    override fun newest(position: Int): Int {
         require(position in 0 until count)
         return tables.getInt((count + 1 + position) * 4).also { require(it in 0 until count) }
     }
 
-    fun lookup(id: String): Int? {
+    override fun lookup(id: String): Int? {
         var bucket = id.hashCode() and (slots - 1)
         repeat(slots) {
             val stored = tables.getInt((2 * count + 1 + bucket) * 4)
@@ -251,7 +273,7 @@ internal class IndexedNoteFile(
         throw IllegalStateException("Invalid note ID index")
     }
 
-    @Synchronized fun metadata(index: Int): Metadata {
+    @Synchronized override fun metadata(index: Int): Metadata {
         require(index in 0 until count)
         metadata[index]?.let { return it }
         val begin = tables.getInt(index * 4)
@@ -264,17 +286,17 @@ internal class IndexedNoteFile(
         val input = ByteBuffer.wrap(bytes)
         val id = requireNotNull(input.text())
         val originalList = input.text()
-        val task = input.text()?.let { tasks[it] }
+        val task = input.text()?.let { links.tasks[it] }
         val updatedAt = input.long
         require(!input.hasRemaining())
-        val list = if (task != null) task.listId else originalList?.takeIf { it in lists }
+        val list = if (task != null) task.listId else originalList?.takeIf { it in links.lists }
         val start = begin + ROW_HEADER + metaLength
         require(end - start <= 4 * PlanningTools.MAX_NOTE_LENGTH)
         return Metadata(id, list, task?.id, updatedAt, start, end - start, file.getInt(begin + 8))
             .also { metadata[index] = it }
     }
 
-    @Synchronized fun note(index: Int, reason: NoteAccess = NoteAccess.INDIVIDUAL): PlanNote {
+    @Synchronized override fun note(index: Int, reason: NoteAccess): PlanNote {
         bodies[index]?.let { return it }
         fun decode(): PlanNote {
             val m = metadata(index)
@@ -329,13 +351,24 @@ internal class IndexedNoteFile(
         }
 
         fun encode(notes: List<PlanNote>, oldNotes: List<PlanNote>, oldFilters: NoteSearchFilters?): EncodedNotes {
+            require(notes.size in 1..PlanningTools.MAX_NOTES)
+            val searchFilters = PerformanceTrace.measure("notes.filter.build") {
+                NoteSearchFilters.build(notes, oldNotes, oldFilters)
+            }
+            return encodeWithFilters(notes, searchFilters)
+        }
+
+        fun encodeChange(note: PlanNote, filters: NoteSearchFilters, index: Int): ByteArray {
+            val stride = NoteSearchFilters.STRIDE
+            val filter = NoteSearchFilters(filters.bytes.copyOfRange(index * stride, (index + 1) * stride), 0)
+            return encodeWithFilters(listOf(note), filter).data
+        }
+
+        private fun encodeWithFilters(notes: List<PlanNote>, searchFilters: NoteSearchFilters): EncodedNotes {
             val count = notes.size
             val slots = slotCount(count)
             val offsets = IntArray(count + 1)
             val buckets = IntArray(slots)
-            val searchFilters = PerformanceTrace.measure("notes.filter.build") {
-                NoteSearchFilters.build(notes, oldNotes, oldFilters)
-            }
             val tableLength = (2 * count + 1 + slots) * 4 + 4 + searchFilters.bytes.size
             val start = HEADER + tableLength
             val records = ByteArrayOutputStream()

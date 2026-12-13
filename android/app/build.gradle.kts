@@ -11,13 +11,16 @@ android {
         applicationId = "dev.zen.launcher"
         minSdk = 29
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.6.7"
+        versionCode = 43
+        versionName = "0.6.8"
         val updateUrl = providers.gradleProperty("zenUpdateManifestUrl").orElse("").get()
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"" + updateUrl.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
+    // The home screen uses this font on its first frame. Store it uncompressed so
+    // the platform can map it directly instead of inflating ~24 MB on each launch.
+    androidResources { noCompress += "otf" }
     // Language switching is offline; future app bundles must contain every locale too.
     bundle { language { enableSplit = false } }
     buildTypes {

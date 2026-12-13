@@ -9,12 +9,12 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -124,8 +125,8 @@ private fun dayDescription(day:LocalDate,today:LocalDate,ms:Long):String {
         .padding(3.dp).selectableGroup(),verticalAlignment=Alignment.CenterVertically){
         StatsView.entries.forEach { view->
             val selected=current==view
-            Box(Modifier.weight(1f).clip(pill).background(if(selected)c.surface else Color.Transparent)
-                .selectable(selected,role=Role.Tab,onClick={onSelect(view)})
+            Box(Modifier.weight(1f).background(if(selected)c.surface else Color.Transparent,pill)
+                .selectable(selected,interactionSource=null,indication=null,role=Role.Tab,onClick={onSelect(view)})
                 .heightIn(min=44.dp).padding(horizontal=3.dp,vertical=5.dp).testTag(view.tag),
                 contentAlignment=Alignment.Center){
                 Text(tr(view.label,view.fallback),fontSize=14.sp,lineHeight=18.sp,textAlign=TextAlign.Center,
@@ -273,12 +274,32 @@ private fun dayDescription(day:LocalDate,today:LocalDate,ms:Long):String {
                                    theme:String,list:Boolean,onSelect:(LocalDate)->Unit){
     val c=MaterialTheme.colorScheme
     val shape=RoundedCornerShape(if(ThemeCards.base(theme)=="paper")5.dp else 14.dp)
+    // The entire month fits in a handful of styles. Resolve them once for this
+    // composition rather than resolving Material defaults in all 28–31 cells.
+    val text=LocalTextStyle.current
+    val normal=remember(text,c.onSurface){text.copy(textAlign=TextAlign.Center,fontSize=13.sp,
+        lineHeight=18.sp,fontWeight=FontWeight.Normal,color=c.onSurface)}
+    val chosen=remember(normal){normal.copy(fontWeight=FontWeight.Medium)}
+    val future=remember(normal,c.secondary){normal.copy(color=c.secondary.copy(alpha=.58f))}
+    val weekday=remember(text,c.secondary){text.copy(textAlign=TextAlign.Center,fontSize=11.sp,
+        lineHeight=16.sp,color=c.secondary)}
+    val density=LocalDensity.current
+    // A grid cell contains only an ASCII day number. Use shared paints for those fixed
+    // glyphs. Keep full Compose text layout for translated headings and the large-type list.
+    val digits=remember(density,c.onSurface,c.secondary){
+        fun paint(color:Color,medium:Boolean=false)=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+            textAlign=android.graphics.Paint.Align.CENTER
+            textSize=with(density){13.sp.toPx()}
+            typeface=android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT,if(medium)500 else 400,false)
+            this.color=color.toArgb()
+        }
+        arrayOf(paint(c.onSurface),paint(c.onSurface,true),paint(c.secondary.copy(alpha=.58f)))
+    }
     Box(Modifier.fillMaxWidth()){
         @Composable fun Day(index:Int,modifier:Modifier){
             val day=days[index]
             val ms=entries[index]
             val active=day==selected
-            val description=dayDescription(day,today,ms)
             val outline=when{
                 active->Modifier.border(1.5.dp,c.primary,shape)
                 day==today->Modifier.border(1.dp,c.primary.copy(alpha=.5f),shape)
@@ -292,20 +313,26 @@ private fun dayDescription(day:LocalDate,today:LocalDate,ms:Long):String {
             val label=if(list)day.shortDate()+" · "+if(day>today)tr(R.string.ui_16cbfc8b379d,"未到")else DailyTools.compact(ms)
                 else day.dayOfMonth.toString()
             val tint=if(ms>0)Modifier.background(c.primary.copy(alpha=calendarDayTint(ms)),shape)else Modifier
-            Text(label,modifier.then(reveal).heightIn(min=44.dp).padding(2.dp).then(tint).then(outline)
+            val cell=modifier.then(reveal).heightIn(min=44.dp).padding(2.dp).then(tint).then(outline)
                 .selectable(active,enabled=day<=today,onClick={onSelect(day)}).testTag("day-$day")
-                .semantics{contentDescription=description}.padding(vertical=5.dp).wrapContentHeight(),
-                textAlign=TextAlign.Center,fontSize=13.sp,lineHeight=18.sp,
-                fontWeight=if(active)FontWeight.Medium else FontWeight.Normal,
-                color=if(day>today)c.secondary.copy(alpha=.58f)else c.onSurface)
+                .semantics{
+                    contentDescription=dayDescription(day,today,ms)
+                    if(!list)this.text=AnnotatedString(label)
+                }.padding(vertical=5.dp)
+            if(list)BasicText(label,cell.wrapContentHeight(),style=when{active->chosen;day>today->future;else->normal})
+            else {
+                val paint=digits[when{active->1;day>today->2;else->0}]
+                Canvas(cell.height(with(density){18.sp.toDp()})){
+                    drawContext.canvas.nativeCanvas.drawText(label,center.x,center.y-(paint.ascent()+paint.descent())/2f,paint)
+                }
+            }
         }
         Column(Modifier.selectableGroup()){
             if(list)days.indices.forEach{Day(it,Modifier.fillMaxWidth())}
             else{
                 Row(Modifier.padding(bottom=4.dp)){
                     DayOfWeek.values().forEach{
-                        Text(weekdayLabel(it),Modifier.weight(1f),textAlign=TextAlign.Center,fontSize=11.sp,
-                            lineHeight=16.sp,color=c.secondary)
+                        BasicText(weekdayLabel(it),Modifier.weight(1f),style=weekday)
                     }
                 }
                 val offset=days.first().dayOfWeek.value-1

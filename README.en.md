@@ -79,7 +79,7 @@ The interface supports Simplified Chinese, Traditional Chinese and English, with
 
 ## Install, try and return
 
-1. Download `zen-43.apk` for version 0.6.8, about 26.8 MiB, from [Releases](https://github.com/fwfeded/zen/releases/latest).
+1. Download `zen-44.apk` for version 0.6.9, about 26.8 MiB, from [Releases](https://github.com/fwfeded/zen/releases/latest).
 2. Follow Android's installation prompts. Open Zen as a regular app first; becoming the default launcher is optional.
 3. If desired, use Zen's home/exit settings to enable it as the default home app. To return, use the action that names your previous launcher on the same page.
 
@@ -101,7 +101,7 @@ Downloads are checked for package identity, increasing version, size, SHA-256 an
 
 Tasks, goals, focus records, quotations and preferences stay on the device. There is no account, cloud sync, advertising SDK or analytics SDK. Weather requests send location coordinates to Open-Meteo; update requests contact GitHub. Android's geocoder may contact its configured provider to resolve city names.
 
-Zen 0.6.8 saves individual note changes incrementally and improves cold starts, the first visit to Notes and calendar navigation. Before upgrading, export a ZIP backup in Settings. Older versions cannot read incremental edits. [Performance and upgrade checks](docs/RELEASE_0.6.8.md).
+Zen 0.6.9 centers the clock, date and focus controls, with revised day and night scenes for all six built-in themes. Switch dates in the weekly strip and find notes by their list colors. Before upgrading, export a ZIP backup in Settings. [Release and upgrade checks](docs/RELEASE_0.6.9.md).
 
 Weather can differ from the manufacturer's app. Split-screen usage attribution is not guaranteed. Reminder delivery depends on Android permissions and system settings. Battery-saving options reduce some of Zen's work, but no device-wide battery-life improvement has been demonstrated. Export a backup from Settings → Backup and restore. Uninstalling or clearing data removes Zen’s internal records. GitHub downloads depend on network availability.
 

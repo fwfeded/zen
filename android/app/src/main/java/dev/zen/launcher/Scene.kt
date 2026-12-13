@@ -76,6 +76,14 @@ object SceneArt {
             json[file.removePrefix("motif:")]!!.jsonPrimitive.content
         } else context.assets.open(file).bufferedReader().use { it.readText() }
         val picture=Picture(); val canvas=picture.beginRecording(width,height)
+        val scene=file.startsWith("scenes/")
+        if(scene){
+            val (theme,phase,weather)=file.substringAfter('/').removeSuffix(".svg").split('-')
+            StillLandscape(canvas,theme,phase=="night").record(weather)
+        }
+        // In the bundled SVGs weather marks form a suffix. Keep their companion
+        // paths (rain, mist, snow) without painting the old off-axis landscape.
+        var renderLayer=!scene
         if(compactMotif)canvas.translate(width/2f-160f,-8f)
         val parser=Xml.newPullParser(); parser.setInput(xml.reader())
         val styles=ArrayDeque<Style>(); styles.addLast(Style())
@@ -88,6 +96,12 @@ object SceneArt {
         while(parser.eventType!=XmlPullParser.END_DOCUMENT) {
             if(parser.eventType==XmlPullParser.START_TAG) {
                 val parent=styles.last(); fun attr(name:String)=parser.getAttributeValue(null,name)
+                if(scene && parser.depth==2){
+                    val detail=attr("data-scene-detail").orEmpty()
+                    if(detail.startsWith("weather-")||detail.startsWith("rain-")||
+                        detail=="forest-rain-mist"||detail=="mountain-cloudbank")renderLayer=true
+                }
+                if(!renderLayer){parser.next();continue}
                 val clazz=attr("class") ?: ""
                 val classAlpha=when(clazz) { "progress-track"->.19f; "progress-arc"->0f; else->1f }
                 val explicitOpacity=Regex("opacity:([.0-9]+)").find(attr("style") ?: "")?.groupValues?.get(1)?.toFloatOrNull()
@@ -114,7 +128,7 @@ object SceneArt {
                     style.fill?.let { canvas.drawPath(path,paint(it,false)) }
                     style.stroke?.let { canvas.drawPath(path,paint(it,true)) }
                 }
-            } else if(parser.eventType==XmlPullParser.END_TAG) { canvas.restore();styles.removeLast() }
+            } else if(parser.eventType==XmlPullParser.END_TAG && styles.size>1) { canvas.restore();styles.removeLast() }
             parser.next()
         }
         picture.endRecording();cache.put(key,picture);return picture

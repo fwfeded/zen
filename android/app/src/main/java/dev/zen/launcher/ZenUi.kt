@@ -258,43 +258,41 @@ private class HomeSnapshot(val state:AppState) {
     var timerBusy by remember { mutableStateOf(false) }
     fun toggle(){if(timerBusy)return;val start={timerBusy=true;a.perform({runCatching{a.zen().platform.toggleTimer()}.onFailure{a.zen().store.error.value=tr(R.string.ui_6b614b4ff406, "计时操作未完成，请重试。")}},{timerBusy=false})};if(t.status=="running")start()else a.withTimerReadiness(start)}
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),horizontalAlignment=Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max=480.dp).fillMaxWidth().heightIn(min=52.dp).padding(start=24.dp,end=12.dp),
+        Row(Modifier.widthIn(max=480.dp).fillMaxWidth().heightIn(min=52.dp).padding(horizontal=12.dp),
             verticalAlignment=Alignment.CenterVertically) {
-            if(canCollapse)TextButton(onClick=onCollapse,modifier=Modifier.weight(1f).testTag("collapse-home"),
-                contentPadding=PaddingValues(horizontal=2.dp)){Text(tr(R.string.ui_77b797e7b179,"收起桌面"),fontSize=12.sp,color=p.muted)}
-            else Text(tr(R.string.ui_c83f7e6e0056,"禅"),fontFamily=ZenSerif,fontSize=24.sp,color=p.ink,modifier=Modifier.weight(1f))
             HomePanelButton("todo",tr(R.string.plan_hub,"计划与笔记"),p,s.settings.theme){a.panel="todo"}
             HomePanelButton("stats",tr(R.string.ui_305471d2e26d,"专注统计"),p,s.settings.theme){a.panel="calendar"}
+            Box(Modifier.weight(1f),contentAlignment=Alignment.Center) {
+                if(canCollapse)TextButton(onClick=onCollapse,modifier=Modifier.testTag("collapse-home"),
+                    contentPadding=PaddingValues(horizontal=2.dp)){
+                    Text(tr(R.string.ui_77b797e7b179,"收起桌面"),fontSize=12.sp,color=p.muted,textAlign=TextAlign.Center)
+                } else Text(tr(R.string.ui_c83f7e6e0056,"禅"),fontFamily=ZenSerif,fontSize=24.sp,color=p.ink,
+                    modifier=Modifier.testTag("home-title"))
+            }
             HomePanelButton("search",tr(R.string.ui_4c2f7d4f1ced,"查找应用"),p,s.settings.theme){a.panel="search"}
             HomePanelButton("more",tr(R.string.ui_df3d58c7d84b,"设置"),p,s.settings.theme){a.panel="settings"}
         }
         BoxWithConstraints(Modifier.widthIn(max=480.dp).fillMaxWidth().weight(1f)) {
-            val skyHeight=maxHeight*(4f/9f)
-            val focusHeight=maxHeight-skyHeight
             val margin=maxWidth*.07f
             val contentWidth=maxWidth-margin*2f
-            // Each region can outgrow its share for large type or long imported text.
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=margin)) {
-                Box(Modifier.fillMaxWidth().heightIn(min=skyHeight),contentAlignment=Alignment.Center) {
-                    HomeTimeWeather(date,caption,ThemeCards.base(s.settings.theme)=="dawn",p,readingPaper,contentWidth){a.panel="weather"}
-                }
-                Box(Modifier.fillMaxWidth().heightIn(min=focusHeight),contentAlignment=if(painted)Alignment.TopCenter else Alignment.Center) {
-                    Column(Modifier.fillMaxWidth().padding(vertical=8.dp).homeReadingVeil(readingPaper),
-                        horizontalAlignment=Alignment.CenterHorizontally) {
-                        if(t.taskTitle.isNotBlank()&&t.status!="idle"){
-                            Text(t.taskTitle,Modifier.padding(vertical=8.dp).testTag("focus-task"),fontFamily=ZenSerif,
-                                fontSize=17.sp,lineHeight=27.sp,textAlign=TextAlign.Center,color=p.ink)
-                        }else Box(Modifier.widthIn(max=300.dp).fillMaxWidth().heightIn(min=48.dp)
-                            .combinedClickable(onClickLabel=tr(R.string.ui_933eeb893dc0,"换一句"),onLongClickLabel=tr(R.string.ui_dc495413b964,"查看文案出处"),
-                                onLongClick={a.panel="copy-source"},onClick={a.editState{it.copy(copyIndices=it.copyIndices+(key to ThemeQuotes.next(it.copyIndices[key]?:0,pool.size)))}})
-                            .padding(vertical=6.dp),contentAlignment=Alignment.Center){
-                            Text(copy,Modifier.testTag("home-quote"),fontFamily=ZenSerif,fontSize=16.sp,lineHeight=28.sp,
-                                letterSpacing=.5.sp,textAlign=TextAlign.Center,color=p.ink)
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        HomeFocusControls(t,s.settings.focusDurationSeconds,s.settings.theme,dark,p,timerBusy,
-                            onToggle={toggle()},openTimer={a.panel="timer"},endTimer={a.perform({a.zen().platform.endTimer()})})
+            HomeBands(maxHeight,margin,ThemeCards.find(s.settings.theme)?.card?.veil=="reading",clock={
+                HomeTimeWeather(date,caption,p,readingPaper,contentWidth){a.panel="weather"}
+            }) {
+                Column(Modifier.fillMaxWidth().padding(vertical=8.dp).homeReadingVeil(readingPaper),
+                    horizontalAlignment=Alignment.CenterHorizontally) {
+                    if(t.taskTitle.isNotBlank()&&t.status!="idle"){
+                        Text(t.taskTitle,Modifier.padding(vertical=8.dp).testTag("focus-task"),fontFamily=ZenSerif,
+                            fontSize=17.sp,lineHeight=27.sp,textAlign=TextAlign.Center,color=p.ink)
+                    }else Box(Modifier.widthIn(max=300.dp).fillMaxWidth().heightIn(min=48.dp)
+                        .combinedClickable(onClickLabel=tr(R.string.ui_933eeb893dc0,"换一句"),onLongClickLabel=tr(R.string.ui_dc495413b964,"查看文案出处"),
+                            onLongClick={a.panel="copy-source"},onClick={a.editState{it.copy(copyIndices=it.copyIndices+(key to ThemeQuotes.next(it.copyIndices[key]?:0,pool.size)))}})
+                        .padding(vertical=6.dp),contentAlignment=Alignment.Center){
+                        Text(copy,Modifier.testTag("home-quote"),fontFamily=ZenSerif,fontSize=16.sp,lineHeight=28.sp,
+                            letterSpacing=.5.sp,textAlign=TextAlign.Center,color=p.ink)
                     }
+                    Spacer(Modifier.height(4.dp))
+                    HomeFocusControls(t,s.settings.focusDurationSeconds,s.settings.theme,dark,p,timerBusy,
+                        onToggle={toggle()},openTimer={a.panel="timer"},endTimer={a.perform({a.zen().platform.endTimer()})})
                 }
             }
         }
@@ -363,6 +361,7 @@ internal fun homeAppsSlotHeight(settings:Settings,fontScale:Float=1f)=homeIconSi
         "close"->{line(6f,6f,18f,18f);line(18f,6f,6f,18f)}
         "back"->{line(14f,6f,8f,12f);line(8f,12f,14f,18f)}
         "next"->{line(10f,6f,16f,12f);line(16f,12f,10f,18f)}
+        "write"->path("M17 4Q19 2 21 5L10 16L6 17L7 13ZM15 6L18 9M11 4H6Q3 4 3 7V18Q3 21 6 21H18Q21 21 21 18V12")
         "plus"->{line(12f,5f,12f,19f);line(5f,12f,19f,12f)}
         "play"->{drawCircle(color.copy(alpha=.25f),10*unit,Offset(12*unit,12*unit),style=Stroke(stroke));path("M10 8L16 12L10 16Z")}
         "timer"->{drawCircle(color,8.5f*unit,Offset(12*unit,12*unit),style=Stroke(stroke));path("M12 6.5V12L15.5 14")}

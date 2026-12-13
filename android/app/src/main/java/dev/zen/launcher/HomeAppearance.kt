@@ -3,6 +3,8 @@ package dev.zen.launcher
 
 import android.text.format.DateFormat
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -62,7 +64,29 @@ internal fun Modifier.homeReadingVeil(paper:Color?):Modifier {
     }
 }
 
-@Composable internal fun HomeTimeWeather(date:ZonedDateTime,weather:String,clockOnRight:Boolean,p:Palette,
+/** Measured as two groups so extra lines consume the gap before pushing controls offscreen.
+ * The same dock height is reserved in both states. On short screens the parent can scroll. */
+@Composable internal fun HomeBands(height:Dp, margin:Dp, readingCard:Boolean,
+                                  clock:@Composable ()->Unit, focus:@Composable ()->Unit) {
+    Layout(content={
+        Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){clock()}
+        Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){focus()}
+    },modifier=Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=margin)) { items,c ->
+        val clockGroup=items[0].measure(c.copy(minHeight=0))
+        val focusGroup=items[1].measure(c.copy(minHeight=0))
+        val gap=12.dp.roundToPx()
+        val h=maxOf(height.roundToPx(),clockGroup.height+focusGroup.height+gap)
+        val y1=(h*.25f-clockGroup.height/2f).toInt().coerceIn(0,h-clockGroup.height-gap-focusGroup.height)
+        val y2=(h*(if(readingCard).73f else .84f)-focusGroup.height/2f).toInt()
+            .coerceIn(y1+clockGroup.height+gap,h-focusGroup.height)
+        layout(c.maxWidth,h) {
+            clockGroup.placeRelative(0,y1)
+            focusGroup.placeRelative(0,y2)
+        }
+    }
+}
+
+@Composable internal fun HomeTimeWeather(date:ZonedDateTime,weather:String,p:Palette,
                                         readingPaper:Color?,available:Dp,openWeather:()->Unit) {
     val locale=UiLanguage.locale()
     val clockFormat=remember(locale){DateTimeFormatter.ofPattern("HH:mm",locale)}
@@ -70,11 +94,11 @@ internal fun Modifier.homeReadingVeil(paper:Color?):Modifier {
         DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale,"MMMEd"),locale)
     }
     val metadata=date.format(dateFormat)+"  ·  "+weather
-    val horizontal=if(clockOnRight)Alignment.End else Alignment.Start
-    val clockSize=minOf((available.value*.20f).coerceIn(46f,70f),
+    val horizontal=Alignment.CenterHorizontally
+    val clockSize=minOf((available.value*.222f).coerceIn(46f,70f),
         with(LocalDensity.current){(available*.27f).toSp().value}).sp
     Column(Modifier.fillMaxWidth(),horizontalAlignment=horizontal) {
-        Column(Modifier.widthIn(max=available*.83f).homeReadingVeil(readingPaper),horizontalAlignment=horizontal) {
+        Column(Modifier.widthIn(max=available).homeReadingVeil(readingPaper),horizontalAlignment=horizontal) {
             Text(date.format(clockFormat),Modifier.testTag("home-clock"),color=p.ink,
                 style=MaterialTheme.typography.displayLarge.copy(fontSize=clockSize,lineHeight=clockSize*1.1f,
                     fontWeight=FontWeight.ExtraLight,letterSpacing=clockSize*-.062f,fontFeatureSettings="tnum"),
@@ -83,7 +107,7 @@ internal fun Modifier.homeReadingVeil(paper:Color?):Modifier {
                 onClickLabel=tr(R.string.ui_4d947325473f,"天气"),onClick=openWeather).heightIn(min=48.dp)
                 .padding(top=3.dp)){
                 Text(metadata,color=p.muted,fontSize=14.sp,lineHeight=21.sp,letterSpacing=0.sp,
-                    fontWeight=FontWeight.Medium,textAlign=if(clockOnRight)TextAlign.End else TextAlign.Start)
+                    fontWeight=FontWeight.Medium,textAlign=TextAlign.Center)
             }
         }
     }

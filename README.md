@@ -97,9 +97,9 @@ Android 10+ &nbsp; / &nbsp; 无需账号 &nbsp; / &nbsp; 个人测试版
 
 ## 安装与更新
 
-**系统要求：Android 10 及以上。当前公开版本：0.6.8（约 26.8 MiB）。**
+**系统要求：Android 10 及以上。当前公开版本：0.6.9（约 26.8 MiB）。**
 
-1. 从 [官方 Release](https://github.com/fwfeded/zen/releases/latest) 下载 `zen-43.apk`。源码压缩包不能直接安装；自行编译请从当前仓库获取源码，见 [构建指南](BUILDING.md)。
+1. 从 [官方 Release](https://github.com/fwfeded/zen/releases/latest) 下载 `zen-44.apk`。源码压缩包不能直接安装；自行编译请从当前仓库获取源码，见 [构建指南](BUILDING.md)。
 2. 按 Android 提示安装，先以普通应用体验。已有同签名版本时可直接覆盖，避免先卸载而丢失本地记录。
 3. 想替换主桌面时，进入 **设置 → 桌面与退出 → 启用禅作为默认桌面**，由系统确认。
 
@@ -124,7 +124,7 @@ https://github.com/fwfeded/zen/releases/latest/download/latest.json
 
 待办、目标、专注记录、设置与自定义文案保存在本机。应用无需账号，没有云同步、广告 SDK 或分析 SDK。天气请求会向天气服务发送查询位置，更新请求会访问 GitHub；联网范围见 [隐私说明](PRIVACY.md)。
 
-0.6.8 支持单篇笔记增量保存，减少了编辑时的写入量，也改进了冷启动、首次打开笔记列表和切换日历的体验。升级前建议在「设置 → 备份与恢复」导出 ZIP。新版写入增量记录后，请勿直接降级。[验证记录](docs/RELEASE_0.6.8.md) · [保存与恢复](docs/NOTE_STORAGE.md)
+0.6.9 将桌面时钟、日期和专注入口重新居中，调整了六款内置主题的日夜构图。计划支持快速切换日期，笔记按所属列表配色。升级前建议在「设置 → 备份与恢复」导出 ZIP。[更新与验证](docs/RELEASE_0.6.9.md) · [保存与恢复](docs/NOTE_STORAGE.md)
 
 <details>
 <summary>使用前值得了解的当前限制</summary>

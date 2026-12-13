@@ -24,8 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import java.time.format.DateTimeFormatter
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -348,18 +349,18 @@ private class PlanningNoteArchive(private val session:PlanningNoteSession) {
         fontSize=13.sp,color=MaterialTheme.colorScheme.secondary)
 }
 
-private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Unit){
+private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open:(PlanNote)->Unit){
     // LazyColumn indexes more than 100 offscreen keys during layout. Reading IDs here
     // touches the mapped file on the UI thread. Rows are immutable for one result, and
     // their local state, load jobs and saved return position are already scoped below.
     items(results.rows.size,contentType={ "planning-note" }){index->
         val initial=results.cached(index)
-        if(initial!=null)PlanningNoteRow(initial){open(initial.note)}
+        if(initial!=null)PlanningNoteRow(initial,papers){open(initial.note)}
         else {
             var loaded by remember(results,index){mutableStateOf<NoteListEntry?>(null)}
             var failed by remember(results,index){mutableStateOf(false)}
             val note=loaded
-            if(note!=null)PlanningNoteRow(note){open(note.note)}
+            if(note!=null)PlanningNoteRow(note,papers){open(note.note)}
             else {
                 if(!failed)LaunchedEffect(results,index){
                     try{loaded=results.load(index)}
@@ -425,6 +426,7 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
         route=="home"&&tab=="notes"->NoteFilter(text=query)
         else->null
     }
+    val papers=rememberPapers(s.planLists)
     val showCounts=route=="home" && tab=="lists" && s.planLists.isNotEmpty()
     val emptyArchive=(noteFilter!=null || noteDetail || showCounts) && s.notes.isEmpty()
     val visibleNotes=noteFilter?.let{archive.rows(it)}
@@ -486,7 +488,16 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
     val target=a.planningTarget
     LaunchedEffect(target){if(target!=null){date=s.todos.find{it.id==target}?.date?.ifEmpty{today}?:today;tab="plan";path=listOf("home","task/$target");a.planningTarget=null}}
 
-    Column(Modifier.fillMaxWidth().heightIn(max=650.dp).testTag("planning-panel")){
+    // Keep all four tabs on one baseline. Only the body scrolls, including during asynchronous reads.
+    val agendaSize=remember(s.todos,today){s.todos.count{it.date==today}}
+    val panelHeight=when{
+        route!="home" || androidx.compose.ui.platform.LocalDensity.current.fontScale>1.25f -> 650.dp
+        agendaSize<=1 && s.notes.size<=2 && s.planLists.size<=2 && s.todos.size<=2 -> 408.dp
+        agendaSize<=1 && s.notes.size<10 && s.todos.size<6 -> 460.dp
+        agendaSize<=3 && s.notes.size<10 && s.todos.size<6 -> 540.dp
+        else -> 650.dp
+    }
+    Column(Modifier.fillMaxWidth().heightIn(max=panelHeight).testTag("planning-panel")){
         when {
             route.startsWith("task/")-> {
                 if(task==null){
@@ -546,6 +557,7 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                         }
                         IconButton(onClick={date=LocalDate.parse(date).plusDays(1).toString()},modifier=Modifier.testTag("planning-next-day").semantics{contentDescription=tr(R.string.ui_af19ac0d4d33,"后一天")}){LineIcon("next",MaterialTheme.colorScheme.secondary)}
                     }
+                    if(tab=="plan")PlanWeek(date){date=it}
                     if(tab=="tasks")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         listOf("all" to tr(R.string.plan_all,"全部"),"inbox" to tr(R.string.plan_unscheduled,"未安排")).forEach{(id,label)->
                             FilterChip(taskFilter==id,onClick={taskFilter=id},label={Text(label)},modifier=Modifier.testTag("planning-filter-$id"))}
@@ -573,7 +585,8 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                                 searchFocus.requestFocus()
                                 keyboard?.show()
                             }
-                        }else Spacer(Modifier.weight(1f))
+                        }else Text(tr(R.string.plan_list_note_count,"笔记 %1\$d",s.notes.size),
+                            Modifier.weight(1f),color=MaterialTheme.colorScheme.secondary,fontSize=13.sp)
                         IconButton(onClick={
                             searching=!searching
                             requestSearchFocus=searching
@@ -581,6 +594,8 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                         },modifier=Modifier.testTag("planning-search").semantics{
                             contentDescription=if(searching)tr(R.string.plan_close_search,"关闭搜索")else tr(R.string.plan_search_notes,"搜索笔记")
                         }){LineIcon(if(searching)"close" else "search",MaterialTheme.colorScheme.secondary)}
+                        if(!searching)PanelNavigationButton("write",tr(R.string.plan_write_note,"写笔记"),
+                            modifier=Modifier.testTag("planning-new-note"),onClick={newNote()})
                     }
                 }
                 val taskGroups=if(isList||tab=="plan"||tab=="tasks")remember(s.todos,tab,date,taskFilter,key,isList){
@@ -616,14 +631,15 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                         notesReturnPosition=null
                     }
                 }
-                LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("planning-content"),state=displayedState){
+                LazyColumn(Modifier.fillMaxWidth().weight(1f,fill=!isList||loadingRows).heightIn(min=108.dp)
+                    .testTag("planning-content"),state=displayedState,verticalArrangement=Arrangement.spacedBy(8.dp)){
                     if(taskGroups!=null){
                         val (active,complete)=taskGroups
-                        items(active,key={"task-${it.id}"}){task->PlanningTaskRow(a,s,task,showDate=isList||listTab=="tasks",onEdit={navigate("task/${task.id}")})}
-                        if(active.isEmpty())item{PlanningEmpty(tr(R.string.plan_no_tasks,"暂无任务"))}
+                        items(active,key={"task-${it.id}"}){task->PlanningTaskRow(a,s,task,papers,showDate=isList||listTab=="tasks",onEdit={navigate("task/${task.id}")})}
+                        if(active.isEmpty()&&complete.isEmpty()&&older.isEmpty())item{PlanningEmpty(tr(R.string.plan_no_tasks,"暂无任务"))}
                         if(complete.isNotEmpty()){
                             item{TextButton(onClick={doneOpen=!doneOpen},modifier=Modifier.testTag("planning-completed")){Text(tr(R.string.plan_completed_count,"已完成 %1\$d",complete.size))}}
-                            if(doneOpen)items(complete,key={"task-${it.id}"}){task->PlanningTaskRow(a,s,task,showDate=isList||tab=="tasks",onEdit={navigate("task/${task.id}")})}
+                            if(doneOpen)items(complete,key={"task-${it.id}"}){task->PlanningTaskRow(a,s,task,papers,showDate=isList||tab=="tasks",onEdit={navigate("task/${task.id}")})}
                         }
                         if(!isList&&listTab=="plan"&&older.isNotEmpty()){
                             item{TextButton(onClick={pendingOpen=!pendingOpen},modifier=Modifier.testTag("planning-earlier")){Text(tr(R.string.plan_earlier_count,"之前未完成 %1\$d",older.size))}}
@@ -642,28 +658,24 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                                 if(tasks>0)add(tr(R.string.plan_list_task_count,"任务 %1\$d/%2\$d",listCompleted[entry.id]?:0,tasks))
                                 if(noteCount>0)add(tr(R.string.plan_list_note_count,"笔记 %1\$d",noteCount))
                             }.joinToString(" · ").ifEmpty{if(listNotes==null)""else tr(R.string.plan_list_empty,"空列表")}
-                            Row(Modifier.fillMaxWidth().clickable{navigate("list/${entry.id}")}.padding(vertical=18.dp).testTag("planning-list-${entry.id}"),verticalAlignment=Alignment.CenterVertically){
+                            Row(Modifier.fillMaxWidth().notePaper(papers.style(entry.id)).clip(RoundedCornerShape(16.dp)).clickable{navigate("list/${entry.id}")}.padding(16.dp).testTag("planning-list-${entry.id}"),verticalAlignment=Alignment.CenterVertically){
                                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
                                     Text(entry.name,fontSize=17.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
                                     if(summary.isNotEmpty())Text(summary,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary,maxLines=2,overflow=TextOverflow.Ellipsis)
                                 }
                                 LineIcon("next",MaterialTheme.colorScheme.secondary)
-                            };HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
+                            }
                         }
                     }
                     if(isList||listTab=="notes"){
                         if(isList)item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(tr(R.string.plan_tab_notes,"笔记"),Modifier.weight(1f),fontSize=14.sp);TextButton(onClick={newNote(key)}){Text(tr(R.string.plan_write_note,"写笔记"))}}}
                         if(emptyArchive||visibleNotes?.rows?.size==0)item{PlanningEmpty(if(noteQuery.isEmpty())tr(R.string.plan_no_notes,"暂无笔记")else tr(R.string.plan_no_results,"没有找到笔记"))}
                         else if(visibleNotes==null)item{PlanningNotesStatus(failed,::retry)}
-                        else planningNotes(visibleNotes,::openNote)
+                        else planningNotes(visibleNotes,papers,::openNote)
                     }
                 }
                 }
-                if(!isList&&tab=="notes"){
-                    if(!typingSearch)Button(onClick={newNote()},Modifier.fillMaxWidth().testTag("planning-new-note")){
-                        Text(tr(R.string.plan_write_note,"写笔记"))
-                    }
-                }else {
+                if(isList||tab!="notes"){
                     val creatingList=!isList&&tab=="lists"
                     fun add(){
                         val value=drafts[draftKey].orEmpty()
@@ -672,7 +684,8 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                         submitting=request
                         submit(request)
                     }
-                    Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Row(Modifier.fillMaxWidth().padding(top=8.dp).notePaper(papers.plain)
+                        .padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         androidx.compose.runtime.key(draftKey){
                             OutlinedTextField(draft,{value->if(value.length<=if(creatingList)40 else 80){
                                 val pending=submitting
@@ -680,9 +693,16 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
                                 drafts=if(value.isEmpty())drafts-draftKey else drafts+(draftKey to value)
                             }},Modifier.weight(1f).testTag(if(creatingList)"planning-list-input"else"todo-input"),
                                 placeholder={Text(if(creatingList)tr(R.string.plan_add_list,"添加列表")else tr(R.string.plan_add_task,"添加任务"))},singleLine=true,
-                                shape=RoundedCornerShape(18.dp),keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={add()}))
+                                shape=RoundedCornerShape(16.dp),colors=OutlinedTextFieldDefaults.colors(
+                                    unfocusedBorderColor=Color.Transparent,focusedBorderColor=Color.Transparent),
+                                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={add()}))
                         }
-                        IconButton(onClick={add()},enabled=draft.isNotBlank()&&submitting==null,modifier=Modifier.testTag(if(creatingList)"planning-list-add"else"todo-add").semantics{contentDescription=tr(R.string.plan_add,"添加")}){LineIcon("plus",MaterialTheme.colorScheme.primary)}
+                        IconButton(onClick={add()},enabled=draft.isNotBlank()&&submitting==null,modifier=Modifier.testTag(if(creatingList)"planning-list-add"else"todo-add").semantics{contentDescription=tr(R.string.plan_add,"添加")}){
+                            Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primary.copy(
+                                alpha=if(draft.isBlank()||submitting!=null).48f else 1f),RoundedCornerShape(11.dp)),contentAlignment=Alignment.Center){
+                                LineIcon("plus",MaterialTheme.colorScheme.onPrimary)
+                            }
+                        }
                     }
                 }
             }
@@ -712,58 +732,75 @@ private fun LazyListScope.planningNotes(results:NoteResults,open:(PlanNote)->Uni
 
 @Composable private fun PlanningEmpty(text:String){Text(text,Modifier.padding(vertical=24.dp),fontSize=14.sp,color=MaterialTheme.colorScheme.secondary)}
 
-@Composable private fun PlanningTaskRow(a:MainActivity,s:AppState,task:Todo,showDate:Boolean,onEdit:()->Unit){
-    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+@Composable private fun PlanningTaskRow(a:MainActivity,s:AppState,task:Todo,papers:PaperSet,showDate:Boolean,onEdit:()->Unit){
+    val paper=papers.style(task.listId)
+    Row(Modifier.fillMaxWidth().notePaper(paper).heightIn(min=60.dp).padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
         TaskCheck(task.done,s.settings.theme,onChange={done->a.savePlanning({DailyTools.completeTodo(it,task.id,done)})},modifier=Modifier.testTag("todo-check-${task.id}").semantics{contentDescription="${if(task.done)tr(R.string.ui_e0534b8a4e46,"恢复")else tr(R.string.ui_c0b3fbff51cc,"完成")}：${task.text}"})
         Column(Modifier.weight(1f).clickable(onClick=onEdit).padding(vertical=10.dp).testTag("planning-task-${task.id}")){
             Text(task.text,fontSize=16.sp,lineHeight=24.sp,textDecoration=if(task.done)TextDecoration.LineThrough else TextDecoration.None,color=if(task.done)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
-            val list=s.planLists.find{it.id==task.listId}?.name
+            val list=papers.byId[task.listId]?.first
             val meta=listOfNotNull(if(showDate)planningDate(task.date)else null,list).joinToString(" · ")
-            if(meta.isNotEmpty())Text(meta,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary,maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(meta.isNotEmpty())Text(meta,fontSize=12.sp,color=paper.detail,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
         if(!task.done)IconButton(onClick={a.openTodoFocus(task.id,FocusFlow.taskAction(s,task.id))},modifier=Modifier.testTag("todo-focus-${task.id}").semantics{contentDescription=FocusFlow.taskAction(s,task.id).label}){
-            LineIcon(if(FocusFlow.taskAction(s,task.id)==TodoFocusAction.VIEW)"timer"else"play",MaterialTheme.colorScheme.primary,s.settings.theme)
+            LineIcon(if(FocusFlow.taskAction(s,task.id)==TodoFocusAction.VIEW)"timer"else"play",paper.ink,s.settings.theme)
         }
     }
-    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.5f))
 }
 
 @Composable private fun PlanningTabs(tabs:List<Pair<String,String>>,selected:String,select:(String)->Unit){
     val colors=MaterialTheme.colorScheme
-    // The new selection appears on the same frame as its content without animating the full panel.
-    Row(Modifier.fillMaxWidth().selectableGroup()){
+    Row(Modifier.fillMaxWidth().padding(vertical=4.dp).background(colors.primaryContainer,RoundedCornerShape(16.dp))
+        .padding(3.dp).selectableGroup()){
         tabs.forEach{(id,label)->
             val active=id==selected
-            Column(Modifier.weight(1f).selectable(active,interactionSource=null,indication=null,role=Role.Tab,
-                onClick={select(id)}).testTag("planning-tab-$id"),horizontalAlignment=Alignment.CenterHorizontally){
-                Box(Modifier.fillMaxWidth().heightIn(min=45.dp).padding(horizontal=2.dp,vertical=4.dp),
-                    contentAlignment=Alignment.Center){
-                    Text(label,style=MaterialTheme.typography.titleSmall,maxLines=1,
-                        overflow=TextOverflow.Ellipsis,color=if(active)colors.onSurface else colors.onSurfaceVariant)
-                }
-                if(active)HorizontalDivider(thickness=3.dp,color=colors.primary) else Spacer(Modifier.height(3.dp))
+            Box(Modifier.weight(1f).heightIn(min=46.dp)
+                .background(if(active)colors.surface else Color.Transparent,RoundedCornerShape(13.dp))
+                .selectable(active,interactionSource=null,indication=null,role=Role.Tab,onClick={select(id)})
+                .testTag("planning-tab-$id").padding(horizontal=2.dp,vertical=4.dp),contentAlignment=Alignment.Center){
+                Text(label,style=MaterialTheme.typography.titleSmall,maxLines=1,
+                    overflow=TextOverflow.Ellipsis,color=if(active)colors.primary else colors.onSurfaceVariant)
             }
         }
     }
-    HorizontalDivider()
 }
 
-@Composable private fun PlanningNoteRow(entry:NoteListEntry,onClick:()->Unit){
+private val cardTime=DateTimeFormatter.ofPattern("HH:mm")
+private val cardDate=DateTimeFormatter.ofPattern("MM/dd")
+private val cardYear=DateTimeFormatter.ofPattern("yyyy/MM/dd")
+
+@Composable private fun PlanningNoteRow(entry:NoteListEntry,papers:PaperSet,onClick:()->Unit){
     val preview=entry.preview
+    val note=entry.note
+    val category=papers.byId[note.listId]
+    val paper=category?.second?:papers.plain
     val base=LocalTextStyle.current
-    val colors=MaterialTheme.colorScheme
-    val ink=LocalContentColor.current
-    val line=colors.outlineVariant.copy(alpha=.5f)
-    Column(Modifier.fillMaxWidth().drawBehind{
-        val stroke=1.dp.roundToPx().toFloat()
-        val y=size.height-stroke/2f
-        drawLine(line,Offset(0f,y),Offset(size.width,y),stroke)
-    }.padding(bottom=1.dp).clickable(onClick=onClick).padding(vertical=16.dp).testTag("planning-note-${entry.note.id}")){
-        BasicText(preview.title.ifEmpty{tr(R.string.plan_empty_note,"空白笔记")},
-            style=remember(base,ink){base.copy(fontSize=16.sp,color=ink)},maxLines=2,overflow=TextOverflow.Ellipsis)
-        if(preview.excerpt.isNotEmpty())BasicText(preview.excerpt,
-            style=remember(base,colors.secondary){base.copy(fontSize=13.sp,lineHeight=22.sp,color=colors.secondary)},
-            maxLines=2,overflow=TextOverflow.Ellipsis)
+    val stamp=remember(note.updatedAt){
+        if(note.updatedAt<=0L)"" else {
+            val now=LocalDate.now()
+            val date=Instant.ofEpochMilli(note.updatedAt).atZone(ZoneId.systemDefault())
+            date.format(when{
+                date.toLocalDate()==now->cardTime
+                date.year==now.year->cardDate
+                else->cardYear
+            })
+        }
+    }
+    Column(Modifier.fillMaxWidth().notePaper(paper,illustrated=true).clip(RoundedCornerShape(16.dp))
+        .clickable(onClick=onClick).padding(horizontal=16.dp,vertical=12.dp).testTag("planning-note-${note.id}")){
+        BasicText(preview.title.ifEmpty{tr(R.string.plan_empty_note,"空白笔记")},Modifier.padding(end=49.dp),
+            style=remember(base,paper){base.copy(fontFamily=ZenSerif,fontSize=17.sp,lineHeight=25.sp,color=paper.ink)},
+            maxLines=if(preview.excerpt.isEmpty())2 else 1,overflow=TextOverflow.Ellipsis)
+        if(preview.excerpt.isNotEmpty())BasicText(preview.excerpt,Modifier.padding(top=5.dp),
+            style=remember(base,paper){base.copy(fontSize=14.sp,lineHeight=22.sp,color=paper.ink)},
+            maxLines=1,overflow=TextOverflow.Ellipsis)
+        val small=remember(base,paper){base.copy(color=paper.detail,fontSize=12.sp,lineHeight=18.sp)}
+        Row(Modifier.fillMaxWidth().padding(top=6.dp),verticalAlignment=Alignment.CenterVertically){
+            Box(Modifier.size(6.dp).background(paper.detail,RoundedCornerShape(3.dp)))
+            BasicText(category?.first?:tr(R.string.plan_no_list,"未分类"),Modifier.weight(1f).padding(horizontal=6.dp),
+                style=small,maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(stamp.isNotEmpty())BasicText(stamp,style=small,maxLines=1)
+        }
     }
 }
 
@@ -808,6 +845,7 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
             contentDescription=tr(R.string.plan_delete_task,"删除任务")
         }){LineIcon("trash",MaterialTheme.colorScheme.secondary)}
     },onClose={saver.flush{a.panel=""}})
+    val relatedPapers=rememberPapers(s.planLists)
     LazyColumn(Modifier.weight(1f,fill=false).heightIn(min=160.dp).testTag("planning-task-content")){
         item{OutlinedTextField(text,{if(it.length<=80)text=it},Modifier.fillMaxWidth().testTag("planning-task-title"),label={Text(tr(R.string.plan_task_content,"任务内容"))},isError=!valid,minLines=1,maxLines=3)}
         item{if(!valid)Text(tr(R.string.plan_title_required,"请填写任务内容"),Modifier.testTag("planning-save-state"),fontSize=12.sp,color=MaterialTheme.colorScheme.error)
@@ -834,7 +872,7 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
         }
         item{OutlinedTextField(next,{if(it.length<=120)next=it},Modifier.fillMaxWidth().testTag("planning-next-step"),label={Text(tr(R.string.ui_1dde1d990ba1,"下一步（可选）"))},minLines=2,maxLines=4)}
         item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(tr(R.string.plan_related_notes,"相关笔记"),Modifier.weight(1f),fontSize=14.sp);TextButton(onClick={saver.flush(then=onNewNote)}){Text(tr(R.string.plan_write_note,"写笔记"))}}}
-        if(related!=null)planningNotes(related){note->saver.flush{onNote(note)}}
+        if(related!=null)planningNotes(related,relatedPapers){note->saver.flush{onNote(note)}}
         else if(!emptyArchive)item{PlanningNotesStatus(readFailed,onRetry)}
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -982,10 +1020,12 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
     }
     val visibleListId=if(task!=null)task.listId else listId
     val listName=remember(s.planLists,visibleListId){visibleListId?.let{id->s.planLists.find{it.id==id}?.name}}
+    val paper=rememberPapers(s.planLists).style(visibleListId)
     PlanningNoteMetadata(listName,task){id->saver.flush{onTask(id)}}
     BasicTextField(body,{if(!editing.actionPending&&it.length<=PlanningTools.MAX_NOTE_LENGTH)body=it},Modifier.fillMaxWidth().weight(1f)
-        .focusRequester(inputFocus).testTag("planning-note-body").semantics{contentDescription=tr(R.string.plan_note_content,"笔记内容")},readOnly=editing.actionPending,
-        textStyle=TextStyle(fontSize=17.sp,lineHeight=29.sp,color=MaterialTheme.colorScheme.onSurface),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
+        .notePaper(paper).focusRequester(inputFocus).testTag("planning-note-body").padding(horizontal=16.dp).semantics{contentDescription=tr(R.string.plan_note_content,"笔记内容")},readOnly=editing.actionPending,
+        visualTransformation=remember{PaperTitle(ZenSerif)},
+        textStyle=TextStyle(fontSize=17.sp,lineHeight=30.sp,color=paper.ink),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
         decorationBox={inner->Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){
             inputFocus.requestFocus();keyboard?.show()
         }.padding(vertical=10.dp)){

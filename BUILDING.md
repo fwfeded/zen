@@ -2,7 +2,7 @@
 
 [项目首页](README.md) · [代码结构](docs/ARCHITECTURE.md) · [许可与来源](THIRD_PARTY_NOTICES.md)
 
-此指南适用于当前 0.6.8 源码。不要使用历史 `v0.5.5` 标签的自动源码压缩包，它是在源码公开前生成的文档快照；使用当前仓库或 Release 说明中标出的完整源码提交。
+此指南适用于当前 0.6.9 源码。不要使用历史 `v0.5.5` 标签的自动源码压缩包，它是在源码公开前生成的文档快照；使用当前仓库或 Release 说明中标出的完整源码提交。
 
 ## 环境
 
@@ -84,9 +84,9 @@ adb shell am start -n dev.zen.launcher/.MainActivity
 
 ## 验证范围
 
-0.6.8 在 Windows 上完成构建和 Android Lint。使用了本机 Android SDK、JDK 和 Gradle 缓存。
+0.6.9 在 Windows 上完成构建和 Android Lint。使用了本机 Android SDK、JDK 和 Gradle 缓存。
 
-0.6.8 的 Android Lint 报告 0 项错误、84 项警告。设备功能与覆盖安装复测见 [0.6.8 验证记录](docs/RELEASE_0.6.8.md)。
+0.6.9 的 Android Lint 报告 0 项错误、87 项警告。设备功能与覆盖安装复测见 [0.6.9 验证记录](docs/RELEASE_0.6.9.md)。
 
 ## 常见构建问题
 

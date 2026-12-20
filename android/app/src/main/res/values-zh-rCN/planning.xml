@@ -45,6 +45,7 @@
     <string name="plan_mark_done">标记完成</string>
     <string name="plan_select_list">选择列表</string>
     <string name="plan_note_content">笔记内容</string>
+    <string name="plan_input_limit">最多 %1$d 个字符，本次输入未添加</string>
     <string name="plan_note_placeholder">直接写下想法…</string>
     <string name="plan_link_task">关联任务</string>
     <string name="plan_change_link">更换关联</string>
@@ -63,4 +64,7 @@
     <string name="plan_note_category">设置分类</string>
     <string name="plan_open_linked_task">打开关联任务</string>
     <string name="plan_delete_note">删除笔记</string>
+    <string name="plan_unsaved_task">任务内容为空，修改尚未保存</string>
+    <string name="plan_keep_editing">继续编辑</string>
+    <string name="plan_discard">放弃修改</string>
 </resources>

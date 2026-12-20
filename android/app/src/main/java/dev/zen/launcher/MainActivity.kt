@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.core.view.doOnPreDraw
 import java.util.UUID
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import kotlinx.coroutines.*
 
 class MainActivity:ComponentActivity() {
@@ -23,6 +24,7 @@ class MainActivity:ComponentActivity() {
     var homeAppsExpanded by mutableStateOf(false)
     var apps by mutableStateOf(emptyList<AppEntry>())
     private var panelNavigation by mutableStateOf(PanelNavigation())
+    internal val quickEntries by lazy { QuickEntries() }
     private var noteSession:PlanningNoteSession?=null
     internal fun planningNoteSession(notes:List<PlanNote>):PlanningNoteSession =
         noteSession?.takeIf{it.source===notes}?:PlanningNoteSession(notes).also{noteSession=it}
@@ -60,11 +62,11 @@ class MainActivity:ComponentActivity() {
     }
     private val weatherPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionsVersion++
-        if(granted)weatherLocation.refresh(true) else message=tr(R.string.ui_79a0539d480d, "未允许定位。可稍后开启，其他功能仍可使用。")
+        if(granted)requestLocalForecast() else message=tr(R.string.ui_79a0539d480d, "未允许定位。可稍后开启，其他功能仍可使用。")
     }
     private val weatherPrecisePermission=registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permissionsVersion++
-        if(weatherLocation.hasPermission())weatherLocation.refresh(true)
+        if(weatherLocation.hasPermission())requestLocalForecast()
         else message=tr(R.string.ui_79a0539d480d,"未允许定位。可稍后开启，其他功能仍可使用。")
     }
     private val roleRequest=registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { permissionsVersion++ }
@@ -148,6 +150,7 @@ class MainActivity:ComponentActivity() {
         getSystemService(android.content.pm.LauncherApps::class.java).registerCallback(appChanges)
         setContent { ZenRoot(this) }
         if(savedInstanceState==null)handleIntent(intent) else {
+            quickEntries.restore(this,savedInstanceState)
             panelNavigation=PanelNavigation.restore(savedInstanceState.getStringArrayList("panelPath")
                 ?:listOf(savedInstanceState.getString("panel","") ?: ""))
             goalId=savedInstanceState.getString("goalId","")
@@ -156,6 +159,7 @@ class MainActivity:ComponentActivity() {
         }
     }
     override fun onSaveInstanceState(outState:Bundle){
+        quickEntries.save(outState)
         outState.putString("panel",panel);outState.putString("goalId",goalId)
         outState.putStringArrayList("panelPath",ArrayList(panelNavigation.path))
         outState.putString("selectedComponent",selected?.component?:restoredComponent)
@@ -275,8 +279,13 @@ class MainActivity:ComponentActivity() {
             .setOnDismissListener{notificationSettingsDialog=null}
             .show()
     }
+    private fun requestLocalForecast(){
+        lifecycleScope.launch {
+            lifecycle.withResumed { weatherLocation.refresh(force=true,switchFromManual=true) }
+        }
+    }
     fun requestWeatherLocation() {
-        if(checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED)weatherLocation.refresh(true)
+        if(checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)==android.content.pm.PackageManager.PERMISSION_GRANTED)requestLocalForecast()
         else if(notificationPromptPreferences.getBoolean("location-requested",false)&&!shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)) {
             external(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))
         } else {
@@ -286,7 +295,7 @@ class MainActivity:ComponentActivity() {
     }
     fun openLocationSettings()=external(Intent(AndroidSettings.ACTION_LOCATION_SOURCE_SETTINGS))
     fun requestWeatherGps() {
-        if(weatherLocation.hasPrecisePermission()){weatherLocation.refresh(true);return}
+        if(weatherLocation.hasPrecisePermission()){requestLocalForecast();return}
         if(notificationPromptPreferences.getBoolean("precise-location-requested",false)&&
             !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION)) {
             external(Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:$packageName")))

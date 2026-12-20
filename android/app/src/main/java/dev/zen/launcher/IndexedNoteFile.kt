@@ -76,6 +76,7 @@ internal class IndexedStoredNotes(
     @Synchronized fun bodyReadCount() = current?.bodyCount ?: 0
     @Synchronized fun readStats() = current?.readStats() ?: PlanningNoteReads()
     @Synchronized fun searchStats() = current?.searchStats() ?: PlanningSearchReads()
+    fun prepareSearch() = access { it.validateForSearch() }
     fun savedFilters() = access { it.filters }
     override fun get(index: Int): PlanNote {
         if (index !in indices) throw IndexOutOfBoundsException(index.toString())

@@ -35,14 +35,16 @@ class AutomaticWeatherLocation(context:Context,private val weather:WeatherClient
         context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED
     fun isLocationEnabled()=runCatching{LocationManagerCompat.isLocationEnabled(manager)}.getOrDefault(false)
 
-    fun refresh(force:Boolean=false){
-        if(weather.current.mode!="auto"){_status.value="";weather.fetch(force);return}
+    fun refresh(force:Boolean=false,switchFromManual:Boolean=false){
         if(request?.isActive==true)return
+        val revision=weather.selectionRevision
+        val current=weather.current
+        val switching=current.mode=="manual"&&switchFromManual
+        if(current.mode!="auto"&&!switching){weather.fetch(force);return}
         if(!hasPermission()){_status.value=tr(R.string.ui_453b88ad913b, "允许大致位置后，自动获取当地天气。");return}
         if(!isLocationEnabled()){_status.value=tr(R.string.ui_dda5752d703f, "手机定位未开启。");return}
         val saving=EnergyPolicy.saving(context.zen().store.state.value.settings.energySaving,
             context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode)
-        val current=weather.current
         if(EnergyPolicy.reuseLocation(saving,force,current.city!=null,current.locationAt,System.currentTimeMillis())){
             weather.fetch();return
         }
@@ -81,7 +83,18 @@ class AutomaticWeatherLocation(context:Context,private val weather:WeatherClient
                 val found=WeatherLocationRace.first(candidates,if(hasPrecisePermission())30_000 else 12_000){provider->
                     currentLocation(provider)?.let(::coordinates)
                 }
-                if(!isActive||weather.current.mode!="auto")return@launch
+                if(!isActive||weather.selectionRevision!=revision)return@launch
+                if(switching){
+                    val point=found?:cached
+                    if(point!=null){
+                        _status.value=tr(R.string.ui_a72a005bae66,"正在获取天气…")
+                        lastSucceeded=try{
+                            withContext(Dispatchers.IO){weather.switchToAutomatic(point,current,revision)}
+                        }catch(e:CancellationException){throw e}catch(_:Exception){false}
+                        _status.value=if(lastSucceeded)"" else tr(R.string.ui_fad245c93d98,"更新失败，保留上次数据。")
+                        return@launch
+                    }
+                }else if(weather.current.mode!="auto")return@launch
                 val fresh=found
                 if(fresh!=null){
                     lastSucceeded=withContext(Dispatchers.IO){weather.updateLocation(fresh)}
@@ -122,6 +135,11 @@ class AutomaticWeatherLocation(context:Context,private val weather:WeatherClient
         val interrupted=request?.isActive==true
         generation++;request?.cancel();request=null;_locating.value=false
         if(interrupted){lastAttemptElapsed=0;_status.value=""}
+    }
+    fun manualSelected(){
+        pause()
+        _status.value=""
+        _needsGpsPermission.value=false
     }
     fun close(){pause();scope.cancel()}
 }

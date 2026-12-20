@@ -1,7 +1,10 @@
 @file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 package dev.zen.launcher
 
+import android.os.Bundle
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -64,7 +68,7 @@ private val RemovalSaver=Saver<PlanningRemoval?,String>(
 private val NoteSaver=Saver<PlanNote?,String>(
     save={it?.let{item->Json.encodeToString(item)}},restore={runCatching{Json.decodeFromString<PlanNote>(it)}.getOrNull()})
 
-@Serializable private data class QuickSubmission(
+@Serializable internal data class QuickSubmission(
     val source:String,val text:String,val date:String,val listId:String?,val creatingList:Boolean,
     val id:String=UUID.randomUUID().toString(),val clearOnSuccess:Boolean=true
 ){
@@ -76,8 +80,34 @@ private val NoteSaver=Saver<PlanNote?,String>(
         else->PlanningTools.addTask(state,text,date,listId,id)
     }
 }
-private val SubmissionSaver=Saver<QuickSubmission?,String>(
-    save={it?.let{item->Json.encodeToString(item)}},restore={Json.decodeFromString<QuickSubmission>(it)})
+/** The sheet is disposable. Keep its drafts and the in-flight submission with the activity. */
+internal class QuickEntries {
+    var drafts by mutableStateOf(mapOf<String,String>())
+    var submitting by mutableStateOf<QuickSubmission?>(null)
+    fun submit(a:MainActivity,request:QuickSubmission){
+        submitting=request
+        a.savePlanning(request::applyTo){ok->
+            val current=submitting
+            if(current?.id==request.id){
+                if(ok&&current.clearOnSuccess&&drafts[request.source]==request.text)drafts=drafts-request.source
+                submitting=null
+            }
+        }
+    }
+    fun save(out:Bundle){
+        if(drafts.isNotEmpty())out.putBundle("quickDrafts",Bundle().apply{
+            drafts.forEach{(key,text)->putString(key,text)}
+        })
+        submitting?.let{out.putString("quickPending",Json.encodeToString(it))}
+    }
+    fun restore(a:MainActivity,saved:Bundle){
+        saved.getBundle("quickDrafts")?.let{bundle->
+            drafts=bundle.keySet().associateWith{bundle.getString(it).orEmpty()}
+        }
+        // The stable submission ID makes a replay after recreation idempotent.
+        saved.getString("quickPending")?.let{submit(a,Json.decodeFromString<QuickSubmission>(it))}
+    }
+}
 
 private fun MainActivity.savePlanning(change:(AppState)->AppState,showError:Boolean=true,after:(Boolean)->Unit={}){
     var ok=false
@@ -87,8 +117,17 @@ private fun MainActivity.savePlanning(change:(AppState)->AppState,showError:Bool
     })
 }
 
-private data class DraftWrite(val value:Any,val needed:Boolean,val allowed:Boolean,val change:(AppState)->AppState)
+private data class DraftWrite(val value:Any,val needed:Boolean,val allowed:Boolean,val confirmDiscard:Boolean=false,val change:(AppState)->AppState)
 private enum class SaveStatus { Quiet, Saving, Saved, Failed }
+
+/** Reject the whole paste rather than silently saving only its first part. */
+@Composable private fun limitedInput(limit:Int,change:(String)->Unit):(String)->Unit {
+    val context=LocalContext.current
+    val warning=remember(context,limit){lazy{
+        android.widget.Toast.makeText(context,tr(R.string.plan_input_limit,"最多 %1\$d 个字符，本次输入未添加",limit),android.widget.Toast.LENGTH_SHORT)
+    }}
+    return {value->if(value.length<=limit)change(value) else warning.value.show()}
+}
 
 private class EditorAutoSave(
     private val capture:()->DraftWrite,
@@ -100,6 +139,7 @@ private class EditorAutoSave(
     var confirmed by mutableStateOf<Any?>(null)
         private set
     private var afterSave:(()->Unit)?=null
+    var blockedExit by mutableStateOf<(() -> Unit)?>(null)
     val hasPending get()=pending!=null
 
     fun status(draft:DraftWrite):SaveStatus=when{
@@ -116,6 +156,11 @@ private class EditorAutoSave(
         if(then!=null)afterSave=then
         // Read the input states here: a final keystroke can precede this call in the same frame.
         val draft=capture()
+        if(!draft.allowed && draft.confirmDiscard && afterSave!=null){
+            blockedExit=afterSave
+            afterSave=null
+            return
+        }
         if(!draft.allowed||(!hasPending&&!draft.needed)){
             finishNavigation()
             return
@@ -378,25 +423,23 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
     val today=Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate().toString()
     val prefs=remember{a.getSharedPreferences("planning-ui",0)}
     var tab by rememberSaveable{mutableStateOf(prefs.getString("tab","plan")?.takeIf{it in listOf("plan","tasks","lists","notes")}?:"plan")}
-    var date by rememberSaveable{mutableStateOf(today)}
+    val entries=a.quickEntries
+    val drafts=entries.drafts
+    val submitting=entries.submitting
+    var selectedDay by rememberSaveable{mutableStateOf<String?>(null)}
+    var previousToday by rememberSaveable{mutableStateOf(today)}
+    // A midnight rollover must not silently redirect text already typed for yesterday.
+    val pinnedDraft=previousToday.takeIf{it!=today&&!drafts["plan/home/$it"].isNullOrEmpty()}
+    val date=selectedDay?:pinnedDraft?:today
+    if(previousToday!=today)SideEffect{
+        if(selectedDay==null)selectedDay=pinnedDraft
+        previousToday=today
+    }
     var path by rememberSaveable{mutableStateOf(listOf("home"))}
-    var drafts by rememberSaveable{mutableStateOf(mapOf<String,String>())}
     val route=path.last()
     val quickDate=if(tab=="plan"&&route=="home")date else ""
     val draftKey=if(quickDate.isNotEmpty())"plan/home/$quickDate" else "$tab/$route"
     val draft=drafts[draftKey].orEmpty()
-    var submitting by rememberSaveable(stateSaver=SubmissionSaver){mutableStateOf<QuickSubmission?>(null)}
-    fun submit(request:QuickSubmission){
-        a.savePlanning(request::applyTo){ok->
-            val current=submitting
-            if(current?.id==request.id){
-                if(ok&&current.clearOnSuccess&&drafts[request.source]==request.text)drafts=drafts-request.source
-                submitting=null
-            }
-        }
-    }
-    val restoredSubmission=remember{submitting}
-    LaunchedEffect(Unit){restoredSubmission?.let(::submit)}
     val viewStates=rememberSaveableStateHolder()
     val notesListState=rememberLazyListState()
     var notesReturnPosition by rememberSaveable{mutableStateOf<IntArray?>(null)}
@@ -460,6 +503,14 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
     val keyboard=LocalSoftwareKeyboardController.current
     val searchFocus=remember{FocusRequester()}
     var requestSearchFocus by remember{mutableStateOf(false)}
+    // Validate the search buffer while the keyboard opens, never during cold launch.
+    if(searching && tab=="notes" && route=="home" && s.notes is IndexedStoredNotes){
+        LaunchedEffect(archive){
+            withContext(Dispatchers.IO){
+                try{s.notes.prepareSearch()}catch(_:NoteReadException){ /* Real queries retry and report failures. */ }
+            }
+        }
+    }
     fun rememberNotesPosition(){
         if(route=="home"&&tab=="notes"&&visibleNotes!=null)
             notesReturnPosition=intArrayOf(notesListState.firstVisibleItemIndex,notesListState.firstVisibleItemScrollOffset)
@@ -486,7 +537,7 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
     }
     if(path.size>1)BackHandler{back()}
     val target=a.planningTarget
-    LaunchedEffect(target){if(target!=null){date=s.todos.find{it.id==target}?.date?.ifEmpty{today}?:today;tab="plan";path=listOf("home","task/$target");a.planningTarget=null}}
+    LaunchedEffect(target){if(target!=null){selectedDay=s.todos.find{it.id==target}?.date?.ifEmpty{today}?:today;tab="plan";path=listOf("home","task/$target");a.planningTarget=null}}
 
     // Keep all four tabs on one baseline. Only the body scrolls, including during asynchronous reads.
     val agendaSize=remember(s.todos,today){s.todos.count{it.date==today}}
@@ -532,13 +583,20 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
                 val list=if(route.startsWith("list/"))s.planLists.find{it.id==key}else null
                 // Leave the tabs and the results reachable even when the IME takes half the screen.
                 val typingSearch=!isList && tab=="notes" && searching && WindowInsets.isImeVisible
-                if(!typingSearch)PlanningHeader(a,if(isList)list?.name?:tr(R.string.plan_tab_lists,"列表")else tr(R.string.plan_hub,"计划与笔记"),
+                // Keep the input and the current destination visible on short IME windows.
+                val typingQuick=WindowInsets.isImeVisible && (isList||tab!="notes")
+                val available=if(typingQuick)with(LocalDensity.current){
+                    (LocalWindowInfo.current.containerSize.height-WindowInsets.ime.getBottom(this)).toDp()
+                }else androidx.compose.ui.unit.Dp.Infinity
+                val compact=available<360.dp
+                val minimal=available<310.dp
+                if(!typingSearch&&!compact)PlanningHeader(a,if(isList)list?.name?:tr(R.string.plan_tab_lists,"列表")else tr(R.string.plan_hub,"计划与笔记"),
                     onBack=if(isList)({back()})else if(a.hasParentPanel)({a.backFromPanel()})else null,
                     more={if(isList)editListId=list?.id else overlayOptions=true},overlayShortcut=!isList)
                 if(!isList){
                     val tabs=listOf("plan" to tr(R.string.plan_tab_plan,"计划"),"tasks" to tr(R.string.plan_tab_tasks,"任务"),
                         "lists" to tr(R.string.plan_tab_lists,"列表"),"notes" to tr(R.string.plan_tab_notes,"笔记"))
-                    PlanningTabs(tabs,tab){id->
+                    if(!minimal)PlanningTabs(tabs,tab){id->
                         if(id!=tab){
                             rememberNotesPosition()
                             if(id=="notes"&&query.isEmpty()&&s.notes.isNotEmpty())archive.requestFirstPage(archiveScope)
@@ -546,19 +604,19 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
                         }
                     }
                     if(tab=="plan")Row(Modifier.fillMaxWidth().testTag("planning-datebar"),verticalAlignment=Alignment.CenterVertically){
-                        IconButton(onClick={date=LocalDate.parse(date).minusDays(1).toString()},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_8b0f9494ec48,"前一天")}){LineIcon("back",MaterialTheme.colorScheme.secondary)}
-                        TextButton(onClick={pickPlanningDate(a,date){date=it}},modifier=Modifier.weight(1f).testTag("planning-date"),
+                        IconButton(onClick={selectedDay=LocalDate.parse(date).minusDays(1).toString()},modifier=Modifier.semantics{contentDescription=tr(R.string.ui_8b0f9494ec48,"前一天")}){LineIcon("back",MaterialTheme.colorScheme.secondary)}
+                        TextButton(onClick={pickPlanningDate(a,date){selectedDay=it}},modifier=Modifier.weight(1f).testTag("planning-date"),
                             contentPadding=PaddingValues(horizontal=2.dp)){
                             val label=if(date==today)tr(R.string.plan_today_date,"今天 · %1\$s",date.substringAfter('-').replace('-','.')) else date
                             Text(label,Modifier.fillMaxWidth(),textAlign=TextAlign.Center)
                         }
-                        if(date!=today)TextButton(onClick={date=today},contentPadding=PaddingValues(horizontal=2.dp)){
+                        if(date!=today)TextButton(onClick={selectedDay=null},contentPadding=PaddingValues(horizontal=2.dp)){
                             Text(tr(R.string.plan_today,"今天"))
                         }
-                        IconButton(onClick={date=LocalDate.parse(date).plusDays(1).toString()},modifier=Modifier.testTag("planning-next-day").semantics{contentDescription=tr(R.string.ui_af19ac0d4d33,"后一天")}){LineIcon("next",MaterialTheme.colorScheme.secondary)}
+                        IconButton(onClick={selectedDay=LocalDate.parse(date).plusDays(1).toString()},modifier=Modifier.testTag("planning-next-day").semantics{contentDescription=tr(R.string.ui_af19ac0d4d33,"后一天")}){LineIcon("next",MaterialTheme.colorScheme.secondary)}
                     }
-                    if(tab=="plan")PlanWeek(date){date=it}
-                    if(tab=="tasks")Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(tab=="plan")PlanWeek(date){selectedDay=it}
+                    if(tab=="tasks"&&!minimal)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         listOf("all" to tr(R.string.plan_all,"全部"),"inbox" to tr(R.string.plan_unscheduled,"未安排")).forEach{(id,label)->
                             FilterChip(taskFilter==id,onClick={taskFilter=id},label={Text(label)},modifier=Modifier.testTag("planning-filter-$id"))}
                     }
@@ -678,24 +736,33 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
                 if(isList||tab!="notes"){
                     val creatingList=!isList&&tab=="lists"
                     fun add(){
-                        val value=drafts[draftKey].orEmpty()
-                        if(value.isBlank()||submitting!=null)return
+                        val value=entries.drafts[draftKey].orEmpty()
+                        if(value.isBlank()||entries.submitting!=null)return
                         val request=QuickSubmission(draftKey,value,quickDate,if(isList)key else null,creatingList)
-                        submitting=request
-                        submit(request)
+                        entries.submit(a,request)
                     }
                     Row(Modifier.fillMaxWidth().padding(top=8.dp).notePaper(papers.plain)
                         .padding(horizontal=4.dp),verticalAlignment=Alignment.CenterVertically){
                         androidx.compose.runtime.key(draftKey){
-                            OutlinedTextField(draft,{value->if(value.length<=if(creatingList)40 else 80){
-                                val pending=submitting
-                                if(pending?.source==draftKey&&drafts[draftKey]!=value)submitting=pending.copy(clearOnSuccess=false)
-                                drafts=if(value.isEmpty())drafts-draftKey else drafts+(draftKey to value)
-                            }},Modifier.weight(1f).testTag(if(creatingList)"planning-list-input"else"todo-input"),
-                                placeholder={Text(if(creatingList)tr(R.string.plan_add_list,"添加列表")else tr(R.string.plan_add_task,"添加任务"))},singleLine=true,
-                                shape=RoundedCornerShape(16.dp),colors=OutlinedTextFieldDefaults.colors(
-                                    unfocusedBorderColor=Color.Transparent,focusedBorderColor=Color.Transparent),
-                                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={add()}))
+                            val hint=if(creatingList)tr(R.string.plan_add_list,"添加列表")else tr(R.string.plan_add_task,"添加任务")
+                            val colors=MaterialTheme.colorScheme
+                            BasicTextField(draft,limitedInput(if(creatingList)40 else 80){value->
+                                val pending=entries.submitting
+                                val current=entries.drafts
+                                if(pending?.source==draftKey&&current[draftKey]!=value)entries.submitting=pending.copy(clearOnSuccess=false)
+                                entries.drafts=if(value.isEmpty())current-draftKey else current+(draftKey to value)
+                            },Modifier.weight(1f).testTag(if(creatingList)"planning-list-input"else"todo-input")
+                                .semantics{contentDescription=hint},
+                                singleLine=true,textStyle=MaterialTheme.typography.bodyLarge.copy(color=colors.onSurface),
+                                cursorBrush=SolidColor(colors.primary),
+                                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Done),keyboardActions=KeyboardActions(onDone={add()}),
+                                decorationBox={inner->
+                                    Box(Modifier.fillMaxWidth().heightIn(min=if(compact)48.dp else 56.dp)
+                                        .padding(horizontal=16.dp,vertical=6.dp),contentAlignment=Alignment.CenterStart){
+                                        if(draft.isEmpty())Text(hint,Modifier.clearAndSetSemantics{},color=colors.onSurfaceVariant,maxLines=1)
+                                        inner()
+                                    }
+                                })
                         }
                         IconButton(onClick={add()},enabled=draft.isNotBlank()&&submitting==null,modifier=Modifier.testTag(if(creatingList)"planning-list-add"else"todo-add").semantics{contentDescription=tr(R.string.plan_add,"添加")}){
                             Box(Modifier.size(34.dp).background(MaterialTheme.colorScheme.primary.copy(
@@ -723,7 +790,7 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
     editListId?.let{id->val list=s.planLists.find{it.id==id};if(list!=null){
         var name by rememberSaveable(id){mutableStateOf(list.name)}
         AlertDialog(onDismissRequest={editListId=null},title={Text(tr(R.string.plan_edit_list,"编辑列表"))},text={Column{
-            OutlinedTextField(name,{if(it.length<=40)name=it},singleLine=true,modifier=Modifier.testTag("planning-list-name"))
+            OutlinedTextField(name,limitedInput(40){name=it},singleLine=true,modifier=Modifier.testTag("planning-list-name"))
             TextButton(onClick={editListId=null;remove("list",id)},modifier=Modifier.testTag("planning-delete-list")){Text(tr(R.string.plan_delete_list,"删除列表，保留内容"))}
         }},confirmButton={TextButton(onClick={a.savePlanning({PlanningTools.saveList(it,id,name)}){ok->if(ok)editListId=null}},enabled=name.isNotBlank()){Text(tr(R.string.plan_save,"保存"))}},
             dismissButton={TextButton(onClick={editListId=null}){Text(tr(R.string.ui_2cd0f3be8738,"取消"))}})
@@ -734,9 +801,10 @@ private fun LazyListScope.planningNotes(results:NoteResults,papers:PaperSet,open
 
 @Composable private fun PlanningTaskRow(a:MainActivity,s:AppState,task:Todo,papers:PaperSet,showDate:Boolean,onEdit:()->Unit){
     val paper=papers.style(task.listId)
-    Row(Modifier.fillMaxWidth().notePaper(paper).heightIn(min=60.dp).padding(vertical=2.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.fillMaxWidth().notePaper(paper),verticalAlignment=Alignment.CenterVertically){
         TaskCheck(task.done,s.settings.theme,onChange={done->a.savePlanning({DailyTools.completeTodo(it,task.id,done)})},modifier=Modifier.testTag("todo-check-${task.id}").semantics{contentDescription="${if(task.done)tr(R.string.ui_e0534b8a4e46,"恢复")else tr(R.string.ui_c0b3fbff51cc,"完成")}：${task.text}"})
-        Column(Modifier.weight(1f).clickable(onClick=onEdit).padding(vertical=10.dp).testTag("planning-task-${task.id}")){
+        Column(Modifier.weight(1f).testTag("planning-task-${task.id}").clickable(onClick=onEdit)
+            .heightIn(min=60.dp).padding(vertical=12.dp),verticalArrangement=Arrangement.Center){
             Text(task.text,fontSize=16.sp,lineHeight=24.sp,textDecoration=if(task.done)TextDecoration.LineThrough else TextDecoration.None,color=if(task.done)MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurface)
             val list=papers.byId[task.listId]?.first
             val meta=listOfNotNull(if(showDate)planningDate(task.date)else null,list).joinToString(" · ")
@@ -828,7 +896,8 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
         val state=a.zen().store.state.value
         val stored=state.todos.find{it.id==task.id}
         val previous=stored?.let{taskDraft(it.text,it.date,PlanningTools.nextStep(state,it.id),it.listId)}
-        return DraftWrite(input,input!=previous,stored!=null&&input.text.isNotEmpty()&&!deleting){
+        return DraftWrite(input,input!=previous,stored!=null&&input.text.isNotEmpty()&&!deleting,
+            confirmDiscard=stored!=null&&input.text.isEmpty()&&!deleting){
             PlanningTools.editTask(it,task.id,input.text,input.date,input.next,input.list)
         }
     }
@@ -837,6 +906,14 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
     val valid=text.isNotBlank()
     val status=saver.status(draft)
     PlanningEditorNavigation(saver,onBack)
+    saver.blockedExit?.let{exit->
+        AlertDialog(onDismissRequest={saver.blockedExit=null},
+            title={Text(tr(R.string.plan_unsaved_task,"任务内容为空，修改尚未保存"))},
+            dismissButton={TextButton(modifier=Modifier.testTag("planning-keep-editing"),
+                onClick={saver.blockedExit=null}){Text(tr(R.string.plan_keep_editing,"继续编辑"))}},
+            confirmButton={TextButton(modifier=Modifier.testTag("planning-discard"),
+                onClick={saver.blockedExit=null;exit()}){Text(tr(R.string.plan_discard,"放弃修改"))}})
+    }
     PlanningHeader(a,tr(R.string.plan_task_details,"任务详情"),onBack={saver.flush(then=onBack)},actions={
         IconButton(onClick={
             if(PlanningTools.taskInProgress(a.zen().store.state.value,task.id))a.message=tr(R.string.plan_end_first,"请先结束当前专注。")
@@ -847,7 +924,7 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
     },onClose={saver.flush{a.panel=""}})
     val relatedPapers=rememberPapers(s.planLists)
     LazyColumn(Modifier.weight(1f,fill=false).heightIn(min=160.dp).testTag("planning-task-content")){
-        item{OutlinedTextField(text,{if(it.length<=80)text=it},Modifier.fillMaxWidth().testTag("planning-task-title"),label={Text(tr(R.string.plan_task_content,"任务内容"))},isError=!valid,minLines=1,maxLines=3)}
+        item{OutlinedTextField(text,limitedInput(80){text=it},Modifier.fillMaxWidth().testTag("planning-task-title"),label={Text(tr(R.string.plan_task_content,"任务内容"))},isError=!valid,minLines=1,maxLines=3)}
         item{if(!valid)Text(tr(R.string.plan_title_required,"请填写任务内容"),Modifier.testTag("planning-save-state"),fontSize=12.sp,color=MaterialTheme.colorScheme.error)
             else PlanningSaveStatus(status,"planning-save-state"){saver.flush(retry=true)}}
         item{
@@ -870,7 +947,7 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
                 }
             }
         }
-        item{OutlinedTextField(next,{if(it.length<=120)next=it},Modifier.fillMaxWidth().testTag("planning-next-step"),label={Text(tr(R.string.ui_1dde1d990ba1,"下一步（可选）"))},minLines=2,maxLines=4)}
+        item{OutlinedTextField(next,limitedInput(120){next=it},Modifier.fillMaxWidth().testTag("planning-next-step"),label={Text(tr(R.string.ui_1dde1d990ba1,"下一步（可选）"))},minLines=2,maxLines=4)}
         item{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text(tr(R.string.plan_related_notes,"相关笔记"),Modifier.weight(1f),fontSize=14.sp);TextButton(onClick={saver.flush(then=onNewNote)}){Text(tr(R.string.plan_write_note,"写笔记"))}}}
         if(related!=null)planningNotes(related,relatedPapers){note->saver.flush{onNote(note)}}
         else if(!emptyArchive)item{PlanningNotesStatus(readFailed,onRetry)}
@@ -1022,14 +1099,13 @@ private fun taskDraft(text:String,date:String,next:String,list:String?)=
     val listName=remember(s.planLists,visibleListId){visibleListId?.let{id->s.planLists.find{it.id==id}?.name}}
     val paper=rememberPapers(s.planLists).style(visibleListId)
     PlanningNoteMetadata(listName,task){id->saver.flush{onTask(id)}}
-    BasicTextField(body,{if(!editing.actionPending&&it.length<=PlanningTools.MAX_NOTE_LENGTH)body=it},Modifier.fillMaxWidth().weight(1f)
-        .notePaper(paper).focusRequester(inputFocus).testTag("planning-note-body").padding(horizontal=16.dp).semantics{contentDescription=tr(R.string.plan_note_content,"笔记内容")},readOnly=editing.actionPending,
+    BasicTextField(body,limitedInput(PlanningTools.MAX_NOTE_LENGTH){if(!editing.actionPending)body=it},Modifier.fillMaxWidth().weight(1f)
+        .notePaper(paper).focusRequester(inputFocus).testTag("planning-note-body").semantics{contentDescription=tr(R.string.plan_note_content,"笔记内容")},readOnly=editing.actionPending,
         visualTransformation=remember{PaperTitle(ZenSerif)},
         textStyle=TextStyle(fontSize=17.sp,lineHeight=30.sp,color=paper.ink),cursorBrush=SolidColor(MaterialTheme.colorScheme.primary),
-        decorationBox={inner->Box(Modifier.fillMaxSize().clickable(interactionSource=remember{MutableInteractionSource()},indication=null){
-            inputFocus.requestFocus();keyboard?.show()
-        }.padding(vertical=10.dp)){
-            if(body.isEmpty())Text(tr(R.string.plan_note_placeholder,"直接写下想法…"),fontSize=17.sp,color=MaterialTheme.colorScheme.secondary)
+        // BasicTextField owns the whole paper. A nested clickable consumes its caret and selection gestures.
+        decorationBox={inner->Box(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=10.dp)){
+            if(body.isEmpty())Text(tr(R.string.plan_note_placeholder,"直接写下想法…"),Modifier.clearAndSetSemantics{},fontSize=17.sp,color=MaterialTheme.colorScheme.secondary)
             inner()
         }})
     if(pick=="task")PlanningPicker(tr(R.string.plan_link_task,"关联任务"),listOf("" to tr(R.string.plan_unlink,"不关联"))+s.todos.filterNot{it.done}.map{it.id to it.text},

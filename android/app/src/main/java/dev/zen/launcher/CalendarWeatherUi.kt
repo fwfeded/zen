@@ -30,7 +30,10 @@ import java.time.format.DateTimeFormatter
     val scope=rememberCoroutineScope()
     var job by remember{mutableStateOf<Job?>(null)}
     var requestId by remember{mutableIntStateOf(0)}
-    fun currentLocation(){a.perform({a.weather.useAutomatic()},{a.requestWeatherLocation()})}
+    fun currentLocation(){
+        if(a.weatherLocation.hasPermission()&&!a.weatherLocation.isLocationEnabled())a.openLocationSettings()
+        else a.requestWeatherLocation()
+    }
     fun search(){
         val id=++requestId;job?.cancel();searching=true;error="";results=emptyList()
         job=scope.launch{
@@ -54,7 +57,7 @@ import java.time.format.DateTimeFormatter
                 else tr(R.string.weather_observed,"数据 %1\$s",observed)
             Text(timing,fontSize=11.sp,color=MaterialTheme.colorScheme.secondary)
         }
-        if(automatic&&locationStatus.isNotBlank()&&!locating)Text(locationStatus,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
+        if(locationStatus.isNotBlank()&&!locating)Text(locationStatus,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         if(s.weather.error.isNotBlank())Text(s.weather.error,fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
         when {
             automatic&&!a.weatherLocation.hasPermission()->Button(onClick={currentLocation()},modifier=Modifier.fillMaxWidth().testTag("weather-location-permission")){Text(tr(R.string.ui_0fa9e71025c9, "允许大致位置"))}
@@ -62,11 +65,11 @@ import java.time.format.DateTimeFormatter
             else->OutlinedButton(onClick={if(automatic)a.weatherLocation.refresh(true)else a.weather.fetch(true)},enabled=!locating&&!refreshing,
                 modifier=Modifier.fillMaxWidth().testTag("weather-refresh")){Text(if(locating)tr(R.string.ui_145fdf789f56, "正在定位…")else if(refreshing)tr(R.string.ui_e6442ce18f53, "正在更新…")else tr(R.string.ui_a429963064ee, "更新天气"))}
         }
-        if(automatic&&needsGpsPermission&&a.weatherLocation.hasPermission()&&!a.weatherLocation.hasPrecisePermission()&&!locating){
+        if(needsGpsPermission&&a.weatherLocation.hasPermission()&&!a.weatherLocation.hasPrecisePermission()&&!locating){
             Text(tr(R.string.weather_gps_permission,"GPS 需要系统的精确位置授权，仅在禅打开时使用。"),fontSize=12.sp,color=MaterialTheme.colorScheme.secondary)
             TextButton(onClick={a.requestWeatherGps()},modifier=Modifier.testTag("weather-gps-permission")){Text(tr(R.string.weather_gps_action,"尝试 GPS 定位"))}
         }
-        if(!automatic)TextButton(onClick={currentLocation()},modifier=Modifier.testTag("weather-use-current")){Text(tr(R.string.ui_c789741b0dd2, "使用当前位置"))}
+        if(!automatic)TextButton(onClick={currentLocation()},enabled=!locating,modifier=Modifier.testTag("weather-use-current")){Text(tr(R.string.ui_c789741b0dd2, "使用当前位置"))}
         TextButton(onClick={cityExpanded=!cityExpanded},modifier=Modifier.testTag("weather-manual-toggle")){Text(if(cityExpanded)tr(R.string.ui_4d91f8124c9a, "收起备用城市")else tr(R.string.ui_84548522633a, "手动选城市（备用）"))}
         if(cityExpanded){
             OutlinedTextField(query,{query=it;requestId++;job?.cancel();searching=false;results=emptyList()},Modifier.fillMaxWidth(),
@@ -74,7 +77,7 @@ import java.time.format.DateTimeFormatter
             TextButton(onClick={search()},enabled=query.trim().length>=2&&!searching){Text(if(searching)tr(R.string.ui_d302f90b0996, "查询中…")else tr(R.string.ui_6400f7dc6389, "查找城市"))}
             if(error.isNotBlank())Text(error,fontSize=12.sp)
             results.forEach{city->PanelLink(city.name,city.region){
-                a.perform({a.weather.select(city)},{cityExpanded=false});results=emptyList();query=""
+                a.weatherLocation.manualSelected();a.perform({a.weather.select(city)},{cityExpanded=false});results=emptyList();query=""
             }}
         }
         PanelLink("Open-Meteo",tr(R.string.ui_ecbd188483f6, "约 15 分钟刷新 · 气象模型数据")){a.external(Intent(Intent.ACTION_VIEW,Uri.parse("https://open-meteo.com/")))}

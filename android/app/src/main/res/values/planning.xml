@@ -45,6 +45,7 @@
     <string name="plan_mark_done">Complete</string>
     <string name="plan_select_list">Choose a list</string>
     <string name="plan_note_content">Note content</string>
+    <string name="plan_input_limit">Text too long. The character limit is %1$d.</string>
     <string name="plan_note_placeholder">Write a thought…</string>
     <string name="plan_link_task">Link task</string>
     <string name="plan_change_link">Change link</string>
@@ -63,4 +64,7 @@
     <string name="plan_note_category">Set category</string>
     <string name="plan_open_linked_task">Open linked task</string>
     <string name="plan_delete_note">Delete note</string>
+    <string name="plan_unsaved_task">Task title is empty. Changes are unsaved.</string>
+    <string name="plan_keep_editing">Keep editing</string>
+    <string name="plan_discard">Discard changes</string>
 </resources>

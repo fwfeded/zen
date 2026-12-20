@@ -19,7 +19,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -90,7 +90,7 @@ internal fun Modifier.notePaper(style:PaperStyle,illustrated:Boolean=false)=draw
 @OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun PlanWeek(date:String,onDate:(String)->Unit){
     val density=LocalDensity.current
-    if(WindowInsets.isImeVisible||LocalConfiguration.current.screenHeightDp<560||density.fontScale>1.4f)return
+    if(WindowInsets.isImeVisible||LocalWindowInfo.current.containerSize.height<560*density.density||density.fontScale>1.4f)return
     val locale=UiLanguage.locale()
     val days=remember(date,locale){
         val d=LocalDate.parse(date)

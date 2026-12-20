@@ -68,15 +68,38 @@ class WeatherClient(private val context:Context) {
 
     /** Mutating selectors run on the application's IO queue, not in composition. */
     fun select(city:City){
+        selection.incrementAndGet()
         invalidate()
         if(store.update{it.copy(weather=Weather(city=city,mode="manual"))})fetch(true)
     }
-    fun useAutomatic(){
-        if(current.mode=="auto")return
-        invalidate()
-        store.update{it.copy(weather=Weather(mode="auto"))}
+    private suspend fun forecast(city:City,previous:Weather):Weather{
+        val raw=request("https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,weather_code,wind_speed_10m&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_days=1")
+        return WeatherResponse.parse(raw,previous,System.currentTimeMillis())
     }
-    fun remove(){invalidate();store.update{it.copy(weather=Weather())}}
+
+    // Keep a manual selection intact until we have both a location and a valid forecast.
+    // The revision belongs to the user's selection, not to periodic refreshes of the same city.
+    private val selection=AtomicInteger()
+    internal val selectionRevision get()=selection.get()
+    internal suspend fun switchToAutomatic(point:WeatherCoordinates,manual:Weather,revision:Int):Boolean{
+        if(manual.mode!="manual"||!AutomaticWeatherPolicy.accepts(point)||!foreground||
+            !automaticAllowed()||selection.get()!=revision)return false
+        val city=City("current-location","城市待识别",tr(R.string.ui_6e58178eca63,"大致位置"),point.latitude,point.longitude)
+        val candidate=forecast(city,Weather(city=city,mode="auto",locationAt=point.recordedAt))
+        currentCoroutineContext().ensureActive()
+        if(!WeatherRules.usable(candidate,System.currentTimeMillis()))return false
+        var changed=false
+        val saved=store.update{state->
+            if(foreground && selection.get()==revision && automaticAllowed() &&
+                state.weather.mode=="manual" && state.weather.city==manual.city){
+                changed=true
+                state.copy(weather=candidate)
+            }else state
+        }
+        if(changed&&saved)resolveCity()
+        return changed&&saved
+    }
+    fun remove(){selection.incrementAndGet();invalidate();store.update{it.copy(weather=Weather())}}
 
     /** A late location result cannot overwrite the user's manual-city choice. */
     fun updateLocation(point:WeatherCoordinates):Boolean {
@@ -129,8 +152,7 @@ class WeatherClient(private val context:Context) {
         refresh=scope.launch {
             try {
                 if(w.mode=="auto"&&!automaticAllowed())return@launch
-                val raw=request("https://api.open-meteo.com/v1/forecast?latitude=${city.lat}&longitude=${city.lon}&current=temperature_2m,weather_code,wind_speed_10m&daily=sunrise,sunset&timezone=auto&timeformat=unixtime&forecast_days=1")
-                val weather=WeatherResponse.parse(raw,w,System.currentTimeMillis())
+                val weather=forecast(city,w)
                 if(isActive&&version.get()==token&&(w.mode!="auto"||automaticAllowed()))store.update{
                     if(CityNames.sameLocation(it.weather.city,city)&&it.weather.mode==w.mode)it.copy(weather=weather.copy(city=it.weather.city,locationAt=it.weather.locationAt))else it
                 }
@@ -147,7 +169,7 @@ class WeatherClient(private val context:Context) {
             }finally{if(version.get()==token)_refreshing.value=false}
         }
     }
-    @Synchronized fun pause(){foreground=false;invalidate();scope.coroutineContext.cancelChildren()}
+    @Synchronized fun pause(){foreground=false;selection.incrementAndGet();invalidate();scope.coroutineContext.cancelChildren()}
     @Synchronized fun resume(){foreground=true}
     fun close(){pause();scope.cancel()}
 }
